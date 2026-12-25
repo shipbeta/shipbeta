@@ -9,10 +9,11 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Textarea } from "@/components/ui/textarea"
 import { client, invitesQuery, isAdmin, membersQuery, queryClient, send, sessionQuery, type Invite, type Member } from "@/lib/api"
 import { ago, plural, roleCan, roleName } from "@/lib/format"
 
-type Open = { kind: "invite" } | { kind: "remove" | "leave"; member: Member } | { kind: "withdraw"; invite: Invite }
+type Open = { kind: "invite" } | { kind: "remove" | "leave"; member: Member } | { kind: "withdraw"; invite: Invite } | { kind: "demote"; member: Member; role: Member["role"] }
 
 export function TeamPage() {
   const { data: session } = useQuery(sessionQuery)
@@ -40,6 +41,7 @@ export function TeamPage() {
             // Only owners can change other owners.
             editable={admin && (m.role !== "owner" || session?.role === "owner")}
             canMakeOwner={session?.role === "owner"}
+            onDemote={(role) => setOpen({ kind: "demote", member: m, role })}
             onRemove={() => setOpen({ kind: m.id === session?.user?.id ? "leave" : "remove", member: m })}
           />
         ))}
@@ -66,7 +68,7 @@ export function TeamPage() {
         </section>
       )}
 
-      {admin && <OrganizationName name={session?.organization ?? ""} />}
+      {admin && <OrganizationSettings key={`${session?.organization}\n${session?.installNote}`} name={session?.organization ?? ""} note={session?.installNote ?? ""} />}
 
       {open?.kind === "invite" && <InviteDialog onClose={close} />}
       {open?.kind === "withdraw" && (
@@ -97,6 +99,19 @@ export function TeamPage() {
             ` They also created ${plural(open.member.tokenCount, "API token")}, which will keep working. Delete them on the API tokens page if ${open.member.name} may still have them.`}
         </Confirm>
       )}
+      {open?.kind === "demote" && (
+        <Confirm
+          title={`Make ${open.member.name} a ${roleName[open.role].toLowerCase()}?`}
+          action="Change role"
+          onClose={close}
+          onConfirm={async () => {
+            await send(client.PUT("/api/v1/members/{id}", { params: { path: { id: open.member.id } }, body: { role: open.role } }))
+            await queryClient.invalidateQueries({ queryKey: ["members"] })
+          }}
+        >
+          They created {plural(open.member.tokenCount, "API token")}, which will keep working with the rights they have now. Delete them on the API tokens page if {open.member.name} shouldn't have them anymore.
+        </Confirm>
+      )}
       {open?.kind === "leave" && (
         <Confirm
           title={`Leave ${session?.organization}?`}
@@ -114,7 +129,7 @@ export function TeamPage() {
   )
 }
 
-function MemberRow({ member, self, editable, canMakeOwner, onRemove }: { member: Member; self: boolean; editable: boolean; canMakeOwner: boolean; onRemove: () => void }) {
+function MemberRow({ member, self, editable, canMakeOwner, onDemote, onRemove }: { member: Member; self: boolean; editable: boolean; canMakeOwner: boolean; onDemote: (role: Member["role"]) => void; onRemove: () => void }) {
   const change = useMutation({
     mutationFn: (role: Member["role"]) => send(client.PUT("/api/v1/members/{id}", { params: { path: { id: member.id } }, body: { role } })),
     onSuccess: (_, role) => {
@@ -134,7 +149,12 @@ function MemberRow({ member, self, editable, canMakeOwner, onRemove }: { member:
         <p className="truncate text-sm text-muted-foreground">{member.email}</p>
       </div>
       {editable ? (
-        <Select aria-label={`Role of ${member.name}`} className="w-36" value={member.role} disabled={change.isPending} onChange={(e) => change.mutate(e.target.value as Member["role"])}>
+        <Select aria-label={`Role of ${member.name}`} className="w-36" value={member.role} disabled={change.isPending} onChange={(e) => {
+            const role = e.target.value as Member["role"]
+            // Their API tokens outlive the role, so say so first.
+            if (!self && member.tokenCount > 0 && (role === "developer" || role === "viewer") && (member.role === "owner" || member.role === "admin")) onDemote(role)
+            else change.mutate(role)
+          }}>
           {(canMakeOwner || member.role === "owner") && <option value="owner">Owner</option>}
           <option value="admin">Admin</option>
           <option value="developer">Developer</option>
@@ -227,24 +247,33 @@ function InviteDialog({ onClose }: { onClose: () => void }) {
   )
 }
 
-function OrganizationName({ name }: { name: string }) {
+function OrganizationSettings({ name, note }: { name: string; note: string }) {
+  const id = useId()
   const save = useMutation({
-    mutationFn: (value: string) => send(client.PUT("/api/v1/organization", { body: { name: value } })),
+    mutationFn: (v: Record<string, string>) => send(client.PUT("/api/v1/organization", { body: { name: v.name!, installNote: v.note!.trim() } })),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["session"] })
-      toast.success("Name saved")
+      toast.success("Settings saved")
     },
   })
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    save.mutate(formValues(e.currentTarget).name!)
+    save.mutate(formValues(e.currentTarget))
   }
   return (
-    <form onSubmit={submit} className="mt-10 grid max-w-md gap-3">
-      <Field label="Team or company name" name="name" defaultValue={name} key={name} required maxLength={100} />
+    <form onSubmit={submit} className="mt-10 grid max-w-md gap-4">
+      <h2 className="font-semibold">Settings</h2>
+      <Field label="Team or company name" name="name" defaultValue={name} required maxLength={100} />
+      <div className="grid gap-1.5">
+        <Label htmlFor={id}>Note for testers (optional)</Label>
+        <Textarea id={id} name="note" rows={4} maxLength={2000} defaultValue={note} aria-describedby={`${id}-hint`} className="bg-card" placeholder="Questions? Write to qa@example.com." />
+        <p id={`${id}-hint`} className="text-sm text-muted-foreground">
+          Shown on every install page, for iPhone and Android.
+        </p>
+      </div>
       <FormError error={save.error} />
       <Button type="submit" variant="outline" className="justify-self-start" disabled={save.isPending}>
-        Save name
+        Save settings
       </Button>
     </form>
   )

@@ -23,8 +23,10 @@ import (
 	"howett.net/plist"
 
 	"github.com/shipbeta/shipbeta/internal/api"
+	"github.com/shipbeta/shipbeta/internal/auth"
 	"github.com/shipbeta/shipbeta/internal/config"
 	"github.com/shipbeta/shipbeta/internal/mail"
+	"github.com/shipbeta/shipbeta/internal/sandbox"
 	"github.com/shipbeta/shipbeta/internal/testfiles"
 )
 
@@ -37,6 +39,15 @@ type env struct {
 	cfg config.Config
 	box *testfiles.Mailbox
 	ca  testfiles.DeviceCA
+}
+
+// The server starts itself again to read uploads, and in tests that's this program.
+func TestMain(m *testing.M) {
+	if len(os.Args) > 2 && os.Args[1] == sandbox.Command {
+		sandbox.Main(os.Args[2])
+	}
+	auth.CheapHashesForTests()
+	os.Exit(m.Run())
 }
 
 // Making keys is slow, so all tests share one certificate authority.
@@ -72,7 +83,7 @@ func start(t *testing.T) *env {
 	e.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { e.app.ServeHTTP(w, r) }))
 	t.Cleanup(e.srv.Close)
 	e.cfg = config.Config{PublicURL: e.srv.URL, DatabaseURL: u.String(), SecretKey: bytes.Repeat([]byte("s"), 32),
-		AdminToken: token, MaxUploadBytes: 50 << 20, TempDir: t.TempDir(), StorageDriver: "local", StoragePath: t.TempDir(), DeviceCA: e.ca.Cert,
+		AdminToken: token, MaxUploadBytes: 50 << 20, TempDir: t.TempDir(), StorageDriver: "local", StoragePath: t.TempDir(), DeviceCA: e.ca.Cert, SourceURL: "https://github.com/shipbeta/shipbeta",
 		Mail: mail.Config{Host: "127.0.0.1", Port: e.box.Port, From: "ShipBeta <builds@example.com>", Insecure: true}}
 	if b := os.Getenv("SHIPBETA_TEST_S3_BUCKET"); b != "" {
 		e.cfg.StorageDriver = "s3"
@@ -132,7 +143,7 @@ func (e *env) api(method, path string, in any, wantStatus int, out any) {
 
 func (e *env) wait(id string) api.Build {
 	e.Helper()
-	for range 200 {
+	for range 1200 { // up to 30 seconds, for files that are hard to read
 		var b api.Build
 		e.api("GET", "/api/v1/builds/"+id, nil, 200, &b)
 		if b.Status != "processing" {
@@ -412,5 +423,15 @@ func TestResumesAfterRestart(t *testing.T) {
 	}
 	if b = e.wait(b.ID.String()); b.Status != "ready" {
 		t.Errorf("build = %+v", b)
+	}
+}
+
+func TestMemoryBombOnlyFailsItsOwnBuild(t *testing.T) {
+	e := start(t)
+	if b := e.upload(testfiles.MemoryBomb(t)); b.Status != "failed" || !strings.Contains(b.Error, "too much memory") {
+		t.Errorf("build = %+v", b)
+	}
+	if b := e.upload(testfiles.Read(t, "apk/classic-1.apk")); b.Status != "ready" {
+		t.Errorf("the next build = %+v", b)
 	}
 }

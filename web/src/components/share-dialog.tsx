@@ -153,10 +153,10 @@ function RulesForm({ appId, build, isLatest, link, onDone, onClose }: { appId: s
             aria-label="Password"
             type="text"
             autoComplete="off"
-            minLength={4}
+            minLength={8}
             maxLength={100}
             required={!link?.hasPassword}
-            placeholder={link?.hasPassword ? "Leave empty to keep the current password" : "At least 4 characters"}
+            placeholder={link?.hasPassword ? "Leave empty to keep the current password" : "At least 8 characters"}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
           />

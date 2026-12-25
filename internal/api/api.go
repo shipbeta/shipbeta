@@ -44,6 +44,7 @@ type API struct {
 	accounts   *auth.Limiter // per account, against guesses from many addresses
 	setupTries *auth.Limiter
 	resets     *auth.Limiter
+	addresses  *auth.Limiter // all sign-ins from one address, against invented accounts
 }
 
 // caller is who a request acts for. UserID is nil for API tokens.
@@ -131,6 +132,7 @@ func (a *API) Routes(r chi.Router) huma.API {
 	a.accounts = auth.NewLimiter(100, 15*time.Minute)
 	a.setupTries = auth.NewLimiter(10, 15*time.Minute)
 	a.resets = auth.NewLimiter(5, 15*time.Minute)
+	a.addresses = auth.NewLimiter(100, 15*time.Minute)
 
 	cfg := huma.DefaultConfig("ShipBeta API", "0.2.0")
 	cfg.OpenAPIPath, cfg.DocsPath, cfg.SchemasPath = "/api/openapi", "/api/docs", ""
@@ -213,6 +215,8 @@ func (a *API) fail(doing string, err error) error {
 	switch {
 	case errors.As(err, &se):
 		return se
+	case errors.Is(err, auth.ErrBusy):
+		return huma.Error503ServiceUnavailable("The server is busy. Try again in a moment.")
 	case errors.Is(err, builds.ErrUploadClosed):
 		return huma.Error404NotFound(builds.ErrUploadClosed.Msg)
 	case errors.As(err, &be):

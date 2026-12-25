@@ -322,12 +322,15 @@ test("a tester group gets an email and opens the app", async ({ browser }) => {
     await phone.setContent(mail.HTML)
     await phone.screenshot({ path: `${process.env.SHOTS}/email.png` })
   }
-  await phone.goto(mail.link.split("?")[0]!)
+  await phone.goto(mail.link.split("#")[0]!)
   await expect(phone.getByRole("heading", { name: "for invited testers" })).toBeVisible()
   await shot(phone, "phone-invited")
-  await phone.goto(mail.link)
+  await phone.getByLabel("Email").fill("cleo@example.com")
+  await phone.getByRole("button", { name: "Send me a link" }).click()
+  await expect(phone.getByRole("heading", { name: "Check your email" })).toBeVisible()
+  await phone.goto((await mailTo("cleo@example.com", "sign-in link")).link) // pasted into the same tab
   await expect(phone.getByRole("heading", { name: "Sample App" })).toBeVisible()
-  expect(phone.url()).not.toContain("?")
+  expect(phone.url()).not.toContain("#")
   const download = phone.waitForEvent("download")
   await phone.getByRole("link", { name: "Download APK" }).click()
   await download

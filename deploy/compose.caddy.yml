@@ -1,6 +1,8 @@
 # Adds automatic HTTPS, which iPhones need. Point your domain at this server,
 # set SHIPBETA_DOMAIN in .env, then:
-#   docker compose -f compose.yml -f compose.caddy.yml up -d
+#   docker compose up -d
+# with this line in .env:
+#   COMPOSE_FILE=compose.yml:compose.caddy.yml
 services:
   app:
     ports: !reset []

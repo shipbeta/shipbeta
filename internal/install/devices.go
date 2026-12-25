@@ -164,6 +164,14 @@ func (h *Handler) deviceProfile(w http.ResponseWriter, r *http.Request) {
 		h.renderError(w, err)
 		return
 	}
+	if h.signCert != "" {
+		// An unsigned profile works too, so a certificate problem shouldn't stop testers.
+		if signed, err := devices.Sign(profile, h.signCert, h.signKey); err != nil {
+			h.log.Error("signing the registration profile", "err", err)
+		} else {
+			profile = signed
+		}
+	}
 	w.Header().Set("Content-Type", devices.ProfileContentType)
 	w.Header().Set("Content-Disposition", `attachment; filename="register.mobileconfig"`)
 	w.Header().Set("Cache-Control", "no-store")

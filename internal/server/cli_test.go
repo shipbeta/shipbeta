@@ -145,7 +145,7 @@ func TestCLIExplainsProblems(t *testing.T) {
 	c.fails("Unknown", "upload", apk, "--nope")
 	c.fails("future", "upload", apk, "--expires", "2020-01-01")
 	c.fails("understand", "upload", apk, "--expires", "soon")
-	c.fails("4 characters", "upload", apk, "--password", "abc")
+	c.fails("8 characters", "upload", apk, "--password", "abc")
 	c.fails("no app", "builds", "list", "com.example.none")
 	c.fails("Not found", "links", "create", "00000000-0000-0000-0000-000000000000")
 	c.fails("no command", "uplod", apk)

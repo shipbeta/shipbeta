@@ -18,7 +18,7 @@ release:
 	@set -e; for t in $(TARGETS); do os=$${t%/*}; arch=$${t#*/}; bin=shipbeta; [ $$os = windows ] && bin=shipbeta.exe; \
 	  tmp=$$(mktemp -d); cp LICENSE $$tmp/; \
 	  CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath \
-	    -ldflags "-s -w -X github.com/shipbeta/shipbeta/internal/cli.Version=$(VERSION)" -o $$tmp/$$bin ./cmd/shipbeta; \
+	    -ldflags "-s -w -X github.com/shipbeta/shipbeta/internal/version.Version=$(VERSION)" -o $$tmp/$$bin ./cmd/shipbeta; \
 	  tar -czf release/shipbeta_$${os}_$$arch.tar.gz -C $$tmp $$bin LICENSE; echo "built $$t"; done
 	@cd release && { sha256sum *.tar.gz 2>/dev/null || shasum -a 256 *.tar.gz; } > checksums.txt
 web: web/node_modules

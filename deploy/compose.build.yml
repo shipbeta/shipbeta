@@ -1,0 +1,7 @@
+# Builds the image from this folder's source instead of downloading a release.
+# Add this line to .env to use it for every command:
+#   COMPOSE_FILE=compose.yml:compose.build.yml
+services:
+  app:
+    image: shipbeta:local
+    build: { context: .., dockerfile: deploy/Dockerfile }

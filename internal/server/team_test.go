@@ -335,3 +335,22 @@ func (e *env) query(dest any, q string) {
 		e.Fatal(err)
 	}
 }
+
+func TestNoteForTesters(t *testing.T) {
+	e := start(t)
+	ada, _ := e.member(e.org(), auth.Owner)
+	b := e.upload(testfiles.Read(t, "apk/classic-1.apk"))
+	l := e.link(map[string]any{"buildId": b.ID})
+	ada.want(204, "PUT", "/api/v1/organization", map[string]any{"name": "Acme", "installNote": "Ask <Ada> first"}, nil)
+	ada.want(204, "PUT", "/api/v1/organization", map[string]any{"name": "Acme 2"}, nil) // keeps the note
+	if s := ada.session(); s.InstallNote != "Ask <Ada> first" || s.Organization != "Acme 2" || s.Version == "" {
+		t.Errorf("session = %+v", s)
+	}
+	_, page := e.do("GET", l.URL, "", nil)
+	if !strings.Contains(string(page), "Ask &lt;Ada&gt; first") || !strings.Contains(string(page), "https://github.com/shipbeta/shipbeta") {
+		t.Errorf("page:\n%s", page)
+	}
+	if s := e.browser().session(); s.Version != "" || s.InstallNote != "" {
+		t.Errorf("strangers can see %+v", s)
+	}
+}

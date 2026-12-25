@@ -24,6 +24,7 @@ h2{font-size:1rem;margin:0 0 .5rem}ol{margin:0;padding-left:1.25rem}
 a{color:inherit;text-underline-offset:3px}
 .ready{font-weight:600;color:#15803d}@media(prefers-color-scheme:dark){.ready{color:#86efac}}
 .copy{font:inherit;font-weight:600;color:inherit;background:none;border:1px solid currentColor;border-radius:8px;padding:.45rem .8rem;margin-top:.5rem}
+footer{font-size:.875rem;margin-top:3rem}
 .notes{white-space:pre-wrap;overflow-wrap:anywhere}
 label{display:block;font-weight:600;margin:1.5rem 0 .4rem}
 input{font:inherit;width:100%;padding:.8rem;border:1px solid var(--dim);border-radius:12px;background:var(--bg);color:var(--fg)}
@@ -73,7 +74,7 @@ button.btn{font:inherit;font-weight:600;width:100%;border:0;cursor:pointer;margi
 <input id="name" name="name" autocomplete="name" maxlength="50" required value="{{.Name}}">
 <p class="dim">So the developer knows whose device it is.</p>
 <button class="btn">Download profile</button></form>
-<section><h2>What happens next</h2><ol><li>Tap Allow when Safari asks to download a configuration profile.</li><li>Open Settings. Near the top, tap Profile Downloaded. If you don't see it, go to General › VPN &amp; Device Management.</li><li>Tap Install and enter your passcode. iOS warns that the profile isn't signed, which is expected.</li><li>Safari opens again and confirms that you're registered. The profile doesn't stay on your device.</li></ol></section>
+<section><h2>What happens next</h2><ol><li>Tap Allow when Safari asks to download a configuration profile.</li><li>Open Settings. Near the top, tap Profile Downloaded. If you don't see it, go to General › VPN &amp; Device Management.</li><li>Tap Install and enter your passcode. {{if not .SignedProfile}}iOS says the profile isn't signed, which is expected. {{end}}It also says that this changes settings, but the profile only reads your device's ID and model.</li><li>Safari opens again and confirms that you're registered. The profile doesn't stay on your device.</li></ol></section>
 <section class="qr"><h2>On a computer?</h2><img src="{{.QRURL}}" alt="QR code for this page"><p class="dim">Scan this with your iPhone or iPad.</p></section>{{end}}
 {{if .BackURL}}<p><a href="{{.BackURL}}">Back to the app</a></p>{{end}}
 {{else if not .Found}}
@@ -92,12 +93,29 @@ button.btn{font:inherit;font-weight:600;width:100%;border:0;cursor:pointer;margi
 <p class="dim">{{.Size}} · {{.Date}}{{if .MinOS}} · {{.MinOS}}{{end}}</p>
 <section class="qr"><h2>Install on your phone</h2><img src="{{.QRURL}}" alt="QR code for this page"><p class="dim">Scan with your phone's camera.</p></section>
 {{if .Notes}}<section><h2>What's new</h2><div class="notes">{{.Notes}}</div></section>{{end}}
+{{if .Note}}<section><h2>From the developer</h2><div class="notes">{{.Note}}</div></section>{{end}}
 {{if not .Problem}}<section><h2>How to install</h2>
 {{if .IOS}}<ol><li>Open this page in Safari on your iPhone.</li><li>Tap Install, then confirm.</li><li>Find the app on your Home Screen. If it won't open, go to Settings › General › VPN &amp; Device Management and trust the developer.</li><li>If iOS asks for Developer Mode, turn it on in Settings › Privacy &amp; Security.</li></ol>
 {{else}}<ol><li>Open this page on your Android phone and tap Download APK. Your browser may warn that the file might be harmful. That appears for apps from outside the Play Store, so continue only if you trust the person who sent this link.</li><li>Open the downloaded file. If Android asks, allow your browser to install apps.</li><li>Tap Install. If Play Protect suggests a scan, you can scan the app, or open More details to install without scanning.</li></ol>{{end}}
 </section>{{end}}
 {{end}}
+<footer class="dim">Shared with <a href="{{.SourceURL}}" rel="noreferrer">ShipBeta</a>, open-source software</footer>
 </main>
+<script nonce="{{.Nonce}}">
+// The link in an email carries its secret after "#", which browsers don't send.
+function arrive() {
+  if (location.hash.indexOf("#t=") !== 0) return;
+  var token = location.hash.slice(3);
+  history.replaceState(null, "", location.pathname);
+  if (!({{.SignIn}} || {{and .Sent (not .Unsubscribe)}})) return;
+  var form = document.createElement("form"), field = document.createElement("input");
+  form.method = "post";
+  field.type = "hidden"; field.name = "token"; field.value = token;
+  form.appendChild(field); document.body.appendChild(form); form.submit();
+}
+arrive();
+addEventListener("hashchange", arrive); // the page may already be open
+</script>
 {{if and (or .IOS .Register) (not .Problem)}}<script nonce="{{.Nonce}}">
 // Only Safari reliably opens iOS install links. Brave looks like Safari except for navigator.brave.
 (function () {

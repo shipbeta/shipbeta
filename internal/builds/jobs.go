@@ -66,7 +66,10 @@ func newJobs(s *Service) (*river.Client[pgx.Tx], error) {
 	return client, err
 }
 
-func (s *Service) Start(ctx context.Context) error { return s.jobs.Start(ctx) }
+func (s *Service) Start(ctx context.Context) error {
+	s.removeOldTempFiles()
+	return s.jobs.Start(ctx)
+}
 
 // Close interrupts running jobs. They are retried on the next start.
 func (s *Service) Close() {

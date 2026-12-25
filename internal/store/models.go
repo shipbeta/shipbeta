@@ -60,6 +60,14 @@ type BuildDevice struct {
 	DeviceID string
 }
 
+type BuildEmail struct {
+	OrgID     uuid.UUID
+	LinkID    uuid.UUID
+	BuildID   uuid.UUID
+	TesterID  uuid.UUID
+	CreatedAt time.Time
+}
+
 type Device struct {
 	ID         uuid.UUID
 	OrgID      uuid.UUID
@@ -117,9 +125,10 @@ type Membership struct {
 }
 
 type Organization struct {
-	ID        uuid.UUID
-	Name      string
-	CreatedAt time.Time
+	ID          uuid.UUID
+	Name        string
+	CreatedAt   time.Time
+	InstallNote string
 }
 
 type Session struct {
@@ -184,4 +193,5 @@ type User struct {
 	Name         string
 	PasswordHash string
 	CreatedAt    time.Time
+	ResetVersion int32
 }

@@ -22,13 +22,13 @@ const (
 )
 
 type Signers struct {
-	TesterLogin, TesterCookie, Unsubscribe, Reset, Enroll, Enrolled, DeviceCookie *signing.Signer
+	TesterLogin, TesterCookie, Unsubscribe, Reset, Enroll, Enrolled, DeviceCookie, Browser *signing.Signer
 }
 
 func New(secret []byte) *Signers {
 	s := func(purpose string) *signing.Signer { return signing.New(secret, purpose) }
 	return &Signers{TesterLogin: s("tester-login"), TesterCookie: s("tester-cookie"), Unsubscribe: s("unsubscribe"),
-		Reset: s("password-reset"), Enroll: s("device-enroll"), Enrolled: s("device-enrolled"), DeviceCookie: s("device-cookie")}
+		Reset: s("password-reset"), Enroll: s("device-enroll"), Enrolled: s("device-enrolled"), DeviceCookie: s("device-cookie"), Browser: s("known-browser")}
 }
 
 // Tester proves that someone reads this tester's email. Whether they may open a
@@ -54,10 +54,17 @@ type Enroll struct {
 	Challenge string     `json:"c"`
 }
 
-// Reset allows choosing a new password once: Password changes when it is used.
+// Reset allows choosing a new password once: Version goes up when it is used.
 type Reset struct {
-	User     uuid.UUID `json:"u"`
-	Password string    `json:"p"`
+	User    uuid.UUID `json:"u"`
+	Version int32     `json:"v"`
+}
+
+// Browser marks a browser where someone signed in before, so strangers guessing
+// passwords elsewhere can't lock them out. It doesn't sign anyone in.
+type Browser struct {
+	User uuid.UUID `json:"u"`
+	ID   string    `json:"i"`
 }
 
 // Fingerprint identifies a stored password without revealing its hash.

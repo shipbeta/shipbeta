@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"html/template"
 	"log/slog"
@@ -38,8 +39,8 @@ type Service struct {
 
 func (s *Service) Enabled() bool { return s != nil && s.Mail.Enabled() }
 
-// Job arguments hold only IDs. Links that sign someone in are made when the
-// email is sent, so the queue never contains a secret.
+// Links that sign someone in are made when the email is sent, so the queue never
+// contains a secret.
 type announceArgs struct {
 	OrgID   uuid.UUID  `json:"orgId"`
 	BuildID uuid.UUID  `json:"buildId"`
@@ -51,13 +52,16 @@ type buildEmailArgs struct {
 	LinkID   uuid.UUID `json:"linkId"`
 	TesterID uuid.UUID `json:"testerId"`
 }
+
+// These two hold the address someone typed. Whether it belongs to anyone is only
+// looked up in the job, so the time a request takes doesn't reveal it.
 type signInArgs struct {
-	OrgID    uuid.UUID `json:"orgId"`
-	LinkID   uuid.UUID `json:"linkId"`
-	TesterID uuid.UUID `json:"testerId"`
+	OrgID  uuid.UUID `json:"orgId"`
+	LinkID uuid.UUID `json:"linkId"`
+	Email  string    `json:"email"`
 }
 type resetArgs struct {
-	UserID uuid.UUID `json:"userId"`
+	Email string `json:"email"`
 }
 
 func (announceArgs) Kind() string   { return "announce_build" }
@@ -92,13 +96,13 @@ func (s *Service) Announce(ctx context.Context, tx pgx.Tx, org, build uuid.UUID,
 	return err
 }
 
-func (s *Service) SignIn(ctx context.Context, link store.ShareLink, tester uuid.UUID) error {
-	_, err := s.jobs.Insert(ctx, signInArgs{link.OrgID, link.ID, tester}, nil)
+func (s *Service) SignIn(ctx context.Context, link store.ShareLink, email string) error {
+	_, err := s.jobs.Insert(ctx, signInArgs{link.OrgID, link.ID, email}, nil)
 	return err
 }
 
-func (s *Service) PasswordReset(ctx context.Context, user uuid.UUID) error {
-	_, err := s.jobs.Insert(ctx, resetArgs{user}, nil)
+func (s *Service) PasswordReset(ctx context.Context, email string) error {
+	_, err := s.jobs.Insert(ctx, resetArgs{email}, nil)
 	return err
 }
 
@@ -136,14 +140,23 @@ func (s *Service) workAnnounce(ctx context.Context, job *river.Job[announceArgs]
 	if err != nil || len(targets) == 0 {
 		return err
 	}
-	jobs := make([]river.InsertManyParams, len(targets))
-	for i, t := range targets {
-		jobs[i] = river.InsertManyParams{Args: buildEmailArgs{a.OrgID, b.ID, t.LinkID, t.TesterID}}
-	}
 	// All or none, together with this job's completion, so a retry can't send twice.
-	return s.Store.InTx(ctx, func(tx pgx.Tx, _ *store.Queries) error {
-		if _, err := s.jobs.InsertManyTx(ctx, tx, jobs); err != nil {
-			return err
+	return s.Store.InTx(ctx, func(tx pgx.Tx, q *store.Queries) error {
+		var jobs []river.InsertManyParams
+		for _, t := range targets {
+			// An upload and a new link can both announce the same build.
+			n, err := q.LogBuildEmail(ctx, store.LogBuildEmailParams{OrgID: a.OrgID, LinkID: t.LinkID, BuildID: b.ID, TesterID: t.TesterID})
+			if err != nil {
+				return err
+			}
+			if n > 0 {
+				jobs = append(jobs, river.InsertManyParams{Args: buildEmailArgs{a.OrgID, b.ID, t.LinkID, t.TesterID}})
+			}
+		}
+		if len(jobs) > 0 {
+			if _, err := s.jobs.InsertManyTx(ctx, tx, jobs); err != nil {
+				return err
+			}
 		}
 		_, err := river.JobCompleteTx[*riverpgxv5.Driver](ctx, tx, job)
 		return err
@@ -165,11 +178,23 @@ func (s *Service) recipient(ctx context.Context, org, link, tester uuid.UUID) (l
 
 func (s *Service) linkFor(l store.ShareLink, tester uuid.UUID, ttl time.Duration) (string, error) {
 	token, err := s.Access.TesterLogin.Sign(access.Tester{ID: tester, Link: l.ID}, ttl)
-	return s.PublicURL + "/i/" + l.Slug + "?t=" + token, err
+	return s.PublicURL + "/i/" + l.Slug + "#t=" + token, err // after "#", so it stays out of server logs
 }
 
 func (s *Service) workBuildEmail(ctx context.Context, job *river.Job[buildEmailArgs]) error {
-	a := job.Args
+	err := s.sendBuildEmail(ctx, job.Args)
+	if err != nil && job.Attempt >= job.MaxAttempts {
+		// Forget it, so turning the emails off and on again sends it once the mail
+		// server works.
+		a := job.Args
+		if ferr := s.Store.ForgetBuildEmail(ctx, store.ForgetBuildEmailParams{LinkID: a.LinkID, BuildID: a.BuildID, TesterID: a.TesterID, OrgID: a.OrgID}); ferr != nil {
+			return errors.Join(err, ferr)
+		}
+	}
+	return err
+}
+
+func (s *Service) sendBuildEmail(ctx context.Context, a buildEmailArgs) error {
 	l, t, ok, err := s.recipient(ctx, a.OrgID, a.LinkID, a.TesterID)
 	if err != nil || !ok {
 		return err
@@ -212,7 +237,19 @@ func (s *Service) workBuildEmail(ctx context.Context, job *river.Job[buildEmailA
 
 func (s *Service) workSignIn(ctx context.Context, job *river.Job[signInArgs]) error {
 	a := job.Args
-	l, t, ok, err := s.recipient(ctx, a.OrgID, a.LinkID, a.TesterID)
+	l, err := s.Store.GetLink(ctx, store.GetLinkParams{OrgID: a.OrgID, ID: a.LinkID})
+	if store.IsNotFound(err) || err == nil && l.GroupID == nil {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	who, err := s.Store.GroupTesterByEmail(ctx, store.GroupTesterByEmailParams{OrgID: a.OrgID, GroupID: *l.GroupID, Email: a.Email})
+	if store.IsNotFound(err) {
+		return nil // not on the list
+	} else if err != nil {
+		return err
+	}
+	l, t, ok, err := s.recipient(ctx, a.OrgID, a.LinkID, who.ID)
 	if err != nil || !ok {
 		return err
 	}
@@ -236,13 +273,13 @@ func (s *Service) workSignIn(ctx context.Context, job *river.Job[signInArgs]) er
 }
 
 func (s *Service) workReset(ctx context.Context, job *river.Job[resetArgs]) error {
-	u, err := s.Store.UserByID(ctx, job.Args.UserID)
+	u, err := s.Store.UserByEmail(ctx, job.Args.Email)
 	if store.IsNotFound(err) || err == nil && time.Since(job.CreatedAt) > access.ResetTTL {
 		return nil
 	} else if err != nil {
 		return err
 	}
-	token, err := s.Access.Reset.Sign(access.Reset{User: u.ID, Password: access.Fingerprint(u.PasswordHash)}, access.ResetTTL)
+	token, err := s.Access.Reset.Sign(access.Reset{User: u.ID, Version: u.ResetVersion}, access.ResetTTL)
 	if err != nil {
 		return err
 	}

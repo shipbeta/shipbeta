@@ -40,7 +40,7 @@ func toInvite(i store.Invite) Invite {
 }
 
 func (a *API) teamRoutes(h huma.API) {
-	register(h, op{"rename-organization", http.MethodPut, "/organization", "Rename the organization", auth.Admin, 0}, a.renameOrganization)
+	register(h, op{"update-organization", http.MethodPut, "/organization", "Change the organization's name and its note for testers", auth.Admin, 0}, a.renameOrganization)
 	register(h, op{"list-members", http.MethodGet, "/members", "List members", auth.Viewer, 0}, a.listMembers)
 	register(h, op{"change-role", http.MethodPut, "/members/{id}", "Change a member's role", auth.Admin, 0}, a.changeRole)
 	register(h, op{"remove-member", http.MethodDelete, "/members/{id}", "Remove a member", auth.Admin, 0}, a.removeMember)
@@ -54,7 +54,8 @@ func (a *API) teamRoutes(h huma.API) {
 
 type renameInput struct {
 	Body struct {
-		Name string `json:"name" minLength:"1" maxLength:"100"`
+		Name        string  `json:"name" minLength:"1" maxLength:"100"`
+		InstallNote *string `json:"installNote,omitempty" maxLength:"2000" doc:"Shown to testers on every install page. Leave out to keep the current one."`
 	}
 }
 
@@ -63,7 +64,7 @@ func (a *API) renameOrganization(ctx context.Context, in *renameInput) (*struct{
 	if name == "" {
 		return nil, huma.Error422UnprocessableEntity("Enter a name.")
 	}
-	if err := a.Store.RenameOrganization(ctx, store.RenameOrganizationParams{ID: callerFrom(ctx).OrgID, Name: name}); err != nil {
+	if err := a.Store.UpdateOrganization(ctx, store.UpdateOrganizationParams{ID: callerFrom(ctx).OrgID, Name: name, InstallNote: in.Body.InstallNote}); err != nil {
 		return nil, a.fail("renaming organization", err)
 	}
 	return nil, nil
@@ -313,17 +314,23 @@ func (a *API) join(ctx context.Context, in *joinInput) (*signedInOutput, error) 
 	}
 	hash := ""
 	if exists {
-		key := in.ip(a.Config.ClientIPHeader) + "|" + strings.ToLower(email)
-		if !a.signIns.Allow(key) || !a.accounts.Allow(strings.ToLower(email)) {
+		ip := in.ip(a.Config.ClientIPHeader)
+		key, account := a.attemptKeys(in.clientInfo, strings.ToLower(email), user.ID)
+		if !a.addresses.Allow(ip) || !a.signIns.Allow(key) || !a.accounts.Allow(account) {
 			return nil, errTooMany
 		}
-		if !auth.CheckPassword(user.PasswordHash, b.Password) {
+		if ok, err := auth.CheckPassword(ctx, user.PasswordHash, b.Password); err != nil {
+			return nil, a.fail("joining", err)
+		} else if !ok {
 			return nil, huma.Error422UnprocessableEntity("This email already has an account. Enter that account's password to join.")
 		}
+		a.addresses.Undo(ip)
 		a.signIns.Reset(key)
-		a.accounts.Reset(strings.ToLower(email))
+		a.accounts.Reset(account)
 	} else {
-		hash = auth.HashPassword(b.Password)
+		if hash, err = auth.Hash(ctx, b.Password); err != nil {
+			return nil, a.fail("joining", err)
+		}
 	}
 	out := &signedInOutput{}
 	err = a.Store.InTx(ctx, func(_ pgx.Tx, q *store.Queries) error {
@@ -347,16 +354,16 @@ func (a *API) join(ctx context.Context, in *joinInput) (*signedInOutput, error) 
 		} else if err != nil {
 			return err
 		}
-		out.SetCookie, err = a.startSession(ctx, q, user.ID, invite.OrgID)
+		out.SetCookie, err = a.startSession(ctx, q, user, invite.OrgID)
 		return err
 	})
 	if err != nil {
 		return nil, a.fail("joining", err)
 	}
-	row, err := a.Store.SessionByToken(ctx, auth.HashToken(out.SetCookie.Value))
+	row, err := a.Store.SessionByToken(ctx, auth.HashToken(out.SetCookie[0].Value))
 	if err != nil {
 		return nil, a.fail("joining", err)
 	}
-	out.Body = a.session(&row.User, row.Organization.Name, row.Role)
+	out.Body = a.session(&row.User, row.Organization, row.Role)
 	return out, nil
 }

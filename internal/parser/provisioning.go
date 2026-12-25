@@ -43,6 +43,9 @@ func applyProfile(info *Info, raw []byte) error {
 		info.Signing = SigningAdHoc
 	}
 	if info.Signing == SigningAdHoc || info.Signing == SigningDevelopment {
+		if len(p.Devices) > maxDevices {
+			return userErr("This IPA's provisioning profile lists more devices than Apple allows.")
+		}
 		for _, id := range p.Devices {
 			if id = NormalizeDeviceID(id); id != "" {
 				info.DeviceIDs = append(info.DeviceIDs, id)

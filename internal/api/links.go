@@ -87,24 +87,25 @@ type LinkRules struct {
 	ExpiresAt    *time.Time `json:"expiresAt,omitempty" doc:"Leave out for a link that doesn't expire"`
 	InstallLimit *int32     `json:"installLimit,omitempty" minimum:"1" maximum:"1000000" doc:"Leave out for no limit"`
 	Notify       bool       `json:"notify,omitempty" doc:"Email the group: now, and for every new build if the link follows the latest one"`
-	Password     *string    `json:"password,omitempty" maxLength:"100" doc:"At least 4 characters, or empty to remove the password. When changing a link, leave it out to keep the current one."`
+	Password     *string    `json:"password,omitempty" maxLength:"100" doc:"At least 8 characters, or empty to remove the password. When changing a link, leave it out to keep the current one."`
 }
 
-// check returns the password hash to store.
-func (r LinkRules) check(current *store.ShareLink) (string, error) {
+// check returns the password hash to store, or nil to keep the current one.
+func (r LinkRules) check(ctx context.Context, current *store.ShareLink) (*string, error) {
 	keepsExpiry := current != nil && current.ExpiresAt != nil && r.ExpiresAt != nil && current.ExpiresAt.Equal(*r.ExpiresAt)
 	if r.ExpiresAt != nil && !keepsExpiry && !r.ExpiresAt.After(time.Now()) {
-		return "", huma.Error422UnprocessableEntity("Choose an expiry date in the future.")
+		return nil, huma.Error422UnprocessableEntity("Choose an expiry date in the future.")
 	}
 	switch {
 	case r.Password == nil && current != nil:
-		return current.PasswordHash, nil
+		return nil, nil
 	case r.Password == nil || *r.Password == "":
-		return "", nil
-	case len(*r.Password) < 4:
-		return "", huma.Error422UnprocessableEntity("Use a password with at least 4 characters.")
+		return new(string), nil
+	case len(*r.Password) < 8:
+		return nil, huma.Error422UnprocessableEntity("Use a password with at least 8 characters.")
 	}
-	return auth.HashPassword(*r.Password), nil
+	hash, err := auth.Hash(ctx, *r.Password)
+	return &hash, err
 }
 
 type createLinkInput struct {
@@ -125,15 +126,15 @@ func (a *API) createLink(ctx context.Context, in *createLinkInput) (*linkOutput,
 	if b.Status != "ready" || b.AppID == nil {
 		return nil, huma.Error409Conflict("This build isn't ready to share.")
 	}
-	hash, err := in.Body.check(nil)
+	hash, err := in.Body.check(ctx, nil)
 	if err != nil {
-		return nil, err
+		return nil, a.fail("creating link", err)
 	}
 	if in.Body.GroupID != nil {
 		if !a.Emails.Enabled() {
 			return nil, errNoEmail
 		}
-		if hash != "" {
+		if *hash != "" {
 			return nil, huma.Error422UnprocessableEntity("A link for a tester group doesn't need a password.")
 		}
 		if _, err := a.Store.GetGroup(ctx, store.GetGroupParams{OrgID: c.OrgID, ID: *in.Body.GroupID}); err != nil {
@@ -148,7 +149,7 @@ func (a *API) createLink(ctx context.Context, in *createLinkInput) (*linkOutput,
 		}
 	}
 	p := store.CreateLinkParams{ID: store.NewID(), OrgID: c.OrgID, Slug: install.NewSlug(), AppID: *b.AppID, CreatedBy: c.UserID,
-		Name: strings.TrimSpace(in.Body.Name), PasswordHash: hash, ExpiresAt: in.Body.ExpiresAt, InstallLimit: in.Body.InstallLimit,
+		Name: strings.TrimSpace(in.Body.Name), PasswordHash: *hash, ExpiresAt: in.Body.ExpiresAt, InstallLimit: in.Body.InstallLimit,
 		GroupID: in.Body.GroupID, Notify: in.Body.Notify}
 	if !in.Body.Latest {
 		p.BuildID = &b.ID
@@ -180,14 +181,14 @@ func (a *API) updateLink(ctx context.Context, in *updateLinkInput) (*linkOutput,
 	if current.RevokedAt != nil {
 		return nil, huma.Error409Conflict("This link is turned off. Create a new one instead.")
 	}
-	hash, err := in.Body.check(&current)
+	hash, err := in.Body.check(ctx, &current)
 	if err != nil {
-		return nil, err
+		return nil, a.fail("updating link", err)
 	}
 	if current.GroupID == nil && in.Body.Notify {
 		return nil, errNotifyNeedsGroup
 	}
-	if current.GroupID != nil && hash != "" {
+	if current.GroupID != nil && hash != nil && *hash != "" {
 		return nil, huma.Error422UnprocessableEntity("A link for a tester group doesn't need a password.")
 	}
 	// Turning email on tells the group right away, like creating the link with it.

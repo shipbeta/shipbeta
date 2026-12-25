@@ -13,6 +13,7 @@ import (
 
 	"github.com/shipbeta/shipbeta/internal/config"
 	"github.com/shipbeta/shipbeta/internal/notify"
+	"github.com/shipbeta/shipbeta/internal/sandbox"
 	"github.com/shipbeta/shipbeta/internal/server"
 )
 
@@ -21,6 +22,8 @@ func main() {
 		switch os.Args[1] {
 		case "healthcheck": // the image has no shell or curl
 			os.Exit(healthcheck())
+		case sandbox.Command:
+			sandbox.Main(os.Args[2])
 		case "openapi":
 			os.Stdout.Write(server.OpenAPI())
 			return

@@ -11,11 +11,14 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 COPY --from=web /web/dist ./web/dist
-ARG TARGETOS TARGETARCH
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/shipbeta ./cmd/server \
+ARG TARGETOS TARGETARCH VERSION=
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X github.com/shipbeta/shipbeta/internal/version.Version=$VERSION" -o /out/shipbeta ./cmd/server \
  && mkdir -p /out/data /out/tmp
 
 FROM gcr.io/distroless/static-debian12:nonroot
+LABEL org.opencontainers.image.source=https://github.com/shipbeta/shipbeta \
+      org.opencontainers.image.description="Self-hosted distribution for iOS and Android test builds" \
+      org.opencontainers.image.licenses=AGPL-3.0-only
 COPY --from=build /out/shipbeta /shipbeta
 COPY --from=build /src/LICENSE /LICENSE
 COPY --from=build --chown=nonroot:nonroot /out/data /data

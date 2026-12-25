@@ -160,7 +160,7 @@ func TestSetupSignInAndOut(t *testing.T) {
 	b.want(409, "POST", "/api/v1/setup", with(owner, "email", "eve@example.com"), nil)
 
 	u, _ := url.Parse(e.srv.URL)
-	if c := b.client.Jar.Cookies(u); len(c) != 1 || c[0].Name != "__Host-shipbeta" {
+	if c := b.client.Jar.Cookies(u); len(c) != 2 || c[0].Name != "__Host-shipbeta" || c[1].Name != "__Host-shipbeta-known" {
 		t.Fatalf("cookies = %v", c)
 	}
 	b.want(200, "GET", "/api/v1/apps", nil, nil)
@@ -363,7 +363,7 @@ func (b browser) page(link string) (int, string) {
 func TestLinkPassword(t *testing.T) {
 	e := start(t)
 	build := e.upload(testfiles.Read(t, "apk/classic-1.apk"))
-	e.api("POST", "/api/v1/links", map[string]any{"buildId": build.ID, "password": "abc"}, 422, nil)
+	e.api("POST", "/api/v1/links", map[string]any{"buildId": build.ID, "password": "7 chars"}, 422, nil)
 	l := e.link(map[string]any{"buildId": build.ID, "password": "open sesame"})
 	other := e.link(map[string]any{"buildId": build.ID, "password": "open sesame"})
 

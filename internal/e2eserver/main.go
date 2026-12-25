@@ -22,6 +22,7 @@ import (
 
 	"github.com/shipbeta/shipbeta/internal/config"
 	"github.com/shipbeta/shipbeta/internal/mail"
+	"github.com/shipbeta/shipbeta/internal/sandbox"
 	"github.com/shipbeta/shipbeta/internal/server"
 	"github.com/shipbeta/shipbeta/internal/testfiles"
 )
@@ -33,6 +34,9 @@ func (tb) Helper()           {}
 func (tb) Fatal(args ...any) { panic(fmt.Sprint(args...)) }
 
 func main() {
+	if len(os.Args) > 2 && os.Args[1] == sandbox.Command {
+		sandbox.Main(os.Args[2])
+	}
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -66,7 +70,7 @@ func run() error {
 
 	cfg := config.Config{Addr: "127.0.0.1:8099", PublicURL: "http://localhost:8099", DatabaseURL: u.String(),
 		SecretKey: []byte(rand.Text() + rand.Text()), AdminToken: "e2e-setup-code-0123456789", MaxUploadBytes: 100 << 20,
-		TempDir: dir, StorageDriver: "local", StoragePath: dir}
+		TempDir: dir, StorageDriver: "local", StoragePath: dir, SourceURL: "https://github.com/shipbeta/shipbeta"}
 	if bucket := os.Getenv("SHIPBETA_TEST_S3_BUCKET"); bucket != "" {
 		cfg.StorageDriver = "s3"
 		cfg.S3 = config.S3{Endpoint: os.Getenv("SHIPBETA_TEST_S3_ENDPOINT"), Region: "auto", Bucket: bucket, UsePathStyle: true,
