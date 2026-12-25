@@ -4,9 +4,8 @@ package install
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
+	"crypto/x509"
 	_ "embed"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"html/template"
@@ -21,7 +20,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/skip2/go-qrcode"
 
+	"github.com/shipbeta/shipbeta/internal/access"
 	"github.com/shipbeta/shipbeta/internal/auth"
+	"github.com/shipbeta/shipbeta/internal/config"
+	"github.com/shipbeta/shipbeta/internal/devices"
+	"github.com/shipbeta/shipbeta/internal/notify"
 	"github.com/shipbeta/shipbeta/internal/parser"
 	"github.com/shipbeta/shipbeta/internal/signing"
 	"github.com/shipbeta/shipbeta/internal/storage"
@@ -50,24 +53,36 @@ type Handler struct {
 	publicURL string
 	tickets   *signing.Signer
 	unlocks   *signing.Signer
+	access    *access.Signers
+	emails    *notify.Service
+	deviceCA  *x509.Certificate
 	guesses   *auth.Limiter
+	signIns   *auth.Limiter // sign-in emails for each tester
 	ipHeader  string
 	log       *slog.Logger
 }
 
-func New(st *store.Store, files storage.Storage, publicURL string, secret []byte, ipHeader string, log *slog.Logger) *Handler {
-	return &Handler{store: st, files: files, publicURL: publicURL, log: log, ipHeader: ipHeader,
-		tickets: signing.New(secret, "install-ticket"), unlocks: signing.New(secret, "link-unlock"),
-		guesses: auth.NewLimiter(10, 15*time.Minute)}
+func New(st *store.Store, files storage.Storage, cfg config.Config, signers *access.Signers, emails *notify.Service, log *slog.Logger) *Handler {
+	h := &Handler{store: st, files: files, publicURL: cfg.PublicURL, log: log, ipHeader: cfg.ClientIPHeader,
+		tickets: signing.New(cfg.SecretKey, "install-ticket"), unlocks: signing.New(cfg.SecretKey, "link-unlock"),
+		access: signers, emails: emails, deviceCA: cfg.DeviceCA,
+		guesses: auth.NewLimiter(10, 15*time.Minute), signIns: auth.NewLimiter(3, 15*time.Minute)}
+	if h.deviceCA == nil {
+		h.deviceCA = devices.AppleCA()
+	}
+	return h
 }
 
 func (h *Handler) Routes(r chi.Router) {
 	r.Get("/i/{slug}", h.page)
-	r.Post("/i/{slug}", h.unlock)
+	r.Post("/i/{slug}", h.submit)
+	r.Get("/i/{slug}/{ticket}/register", h.registerForLink)
 	r.Get("/i/{slug}/{ticket}/icon.png", h.icon)
 	r.Get("/i/{slug}/qr.png", h.qr)
 	r.Get("/i/{slug}/{ticket}/manifest.plist", h.manifest)
 	r.Get("/i/{slug}/{ticket}/download", h.download)
+	h.testerRoutes(r)
+	h.deviceRoutes(r)
 }
 
 func NewSlug() string { return strings.ToLower(rand.Text()[:20]) } // 100 random bits
@@ -75,10 +90,11 @@ func NewSlug() string { return strings.ToLower(rand.Text()[:20]) } // 100 random
 func (h *Handler) LinkURL(slug string) string { return h.publicURL + "/i/" + slug }
 
 type ticket struct {
-	ID      uuid.UUID `json:"i"` // counts each install once, however often it is retried
-	Link    uuid.UUID `json:"l"`
-	Build   uuid.UUID `json:"b"`
-	Version string    `json:"v"`
+	ID      uuid.UUID  `json:"i"` // counts each install once, however often it is retried
+	Link    uuid.UUID  `json:"l"`
+	Build   uuid.UUID  `json:"b"`
+	Version string     `json:"v"`
+	Tester  *uuid.UUID `json:"t,omitempty"`
 }
 
 type unlocked struct {
@@ -87,18 +103,13 @@ type unlocked struct {
 }
 
 var (
-	errGone   = errors.New("link is not available")
-	errLocked = errors.New("link needs a password")
+	errGone     = errors.New("link is not available")
+	errLocked   = errors.New("link needs a password")
+	errNoTester = errors.New("link is only for certain testers")
 )
 
 // version changes with the password, which locks out everyone who used the old one.
-func version(l store.ShareLink) string {
-	if l.PasswordHash == "" {
-		return ""
-	}
-	sum := sha256.Sum256([]byte(l.PasswordHash))
-	return base64.RawURLEncoding.EncodeToString(sum[:9])
-}
+func version(l store.ShareLink) string { return access.Fingerprint(l.PasswordHash) }
 
 func (h *Handler) isUnlocked(r *http.Request, l store.ShareLink) bool {
 	if l.PasswordHash == "" {
@@ -125,6 +136,14 @@ func (h *Handler) resolve(r *http.Request, token string) (link store.ShareLink, 
 		if err := h.tickets.Verify(token, &t); err != nil || t.Link != link.ID || t.Version != version(link) {
 			return link, b, t, errGone
 		}
+		if link.GroupID != nil { // they may have been removed since the page was opened
+			if t.Tester == nil {
+				return link, b, t, errGone
+			}
+			if _, err := h.member(ctx, link, *t.Tester); err != nil {
+				return link, b, t, goneIfMissing(err)
+			}
+		}
 		want = &t.Build // the build shown on the page, even if a newer one arrived
 	} else {
 		if link.InstallLimit != nil && link.InstallCount >= *link.InstallLimit {
@@ -132,6 +151,13 @@ func (h *Handler) resolve(r *http.Request, token string) (link store.ShareLink, 
 		}
 		if !h.isUnlocked(r, link) {
 			return link, b, t, errLocked
+		}
+		if link.GroupID != nil {
+			tester, err := h.signedInTester(r, link)
+			if err != nil {
+				return link, b, t, err
+			}
+			t.Tester = &tester.ID
 		}
 	}
 	if want != nil {
@@ -162,12 +188,24 @@ func (h *Handler) renderError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, errLocked):
 		h.render(w, http.StatusOK, pageData{Locked: true})
+	case errors.Is(err, errNoTester):
+		h.render(w, http.StatusOK, pageData{SignIn: true})
 	case errors.Is(err, errGone):
 		h.render(w, http.StatusNotFound, pageData{})
 	default:
 		h.log.Error("loading share link", "err", err)
 		h.render(w, http.StatusInternalServerError, pageData{})
 	}
+}
+
+// submit handles the form on the page: a password, or a tester's email address.
+func (h *Handler) submit(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if r.PostFormValue("email") != "" {
+		h.requestSignIn(w, r)
+		return
+	}
+	h.unlock(w, r)
 }
 
 // unlock checks a link's password and remembers the answer in a cookie.
@@ -183,7 +221,6 @@ func (h *Handler) unlock(w http.ResponseWriter, r *http.Request) {
 			h.render(w, http.StatusTooManyRequests, pageData{Locked: true, FormError: "Too many attempts. Wait 15 minutes, then try again."})
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, 4096)
 		if !auth.CheckPassword(link.PasswordHash, r.PostFormValue("password")) {
 			h.render(w, http.StatusForbidden, pageData{Locked: true, FormError: "That password isn't right."})
 			return
@@ -204,7 +241,7 @@ func (h *Handler) unlock(w http.ResponseWriter, r *http.Request) {
 // same ticket is allowed and counted once, because phones often ask twice.
 func (h *Handler) startInstall(ctx context.Context, link store.ShareLink, b store.Build, t ticket) error {
 	return h.store.InTx(ctx, func(_ pgx.Tx, q *store.Queries) error {
-		n, err := q.RecordInstall(ctx, store.RecordInstallParams{ID: t.ID, OrgID: link.OrgID, LinkID: link.ID, BuildID: b.ID})
+		n, err := q.RecordInstall(ctx, store.RecordInstallParams{ID: t.ID, OrgID: link.OrgID, LinkID: link.ID, BuildID: b.ID, TesterID: t.Tester})
 		if err != nil || n == 0 {
 			return err
 		}
@@ -216,7 +253,14 @@ func (h *Handler) startInstall(ctx context.Context, link store.ShareLink, b stor
 }
 
 type pageData struct {
-	Found, Locked              bool
+	Found, Locked, SignIn      bool
+	Register, Registered       bool
+	Unsubscribe, Subscribed    bool
+	Sent                       bool
+	Organization, Email        string
+	Action, BackURL            string
+	RegisterURL, DeviceName    string
+	Ready                      bool
 	FormError                  string
 	Name, Version, BuildNumber string
 	Size, Date, MinOS, Notes   string
@@ -228,11 +272,14 @@ type pageData struct {
 }
 
 func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
-	link, b, app, _, ok := h.load(w, r, "")
+	if h.arrivedFromEmail(w, r) {
+		return
+	}
+	link, b, app, t, ok := h.load(w, r, "")
 	if !ok {
 		return
 	}
-	token, err := h.tickets.Sign(ticket{ID: store.NewID(), Link: link.ID, Build: b.ID, Version: version(link)}, ticketTTL)
+	token, err := h.tickets.Sign(ticket{ID: store.NewID(), Link: link.ID, Build: b.ID, Version: version(link), Tester: t.Tester}, ticketTTL)
 	if err != nil {
 		h.log.Error("signing ticket", "err", err)
 		http.Error(w, "Something went wrong.", http.StatusInternalServerError)
@@ -258,7 +305,11 @@ func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 		case !strings.HasPrefix(h.publicURL, "https://"):
 			d.Problem = "iPhones can only install over HTTPS, and this server isn't using it yet."
 		case b.Signing != string(parser.SigningEnterprise):
-			d.Warning = "This only installs on iPhones the developer has registered."
+			if err := h.checkDevice(r, link, b, &d); err != nil {
+				h.renderError(w, err)
+				return
+			}
+			d.RegisterURL = base + "/" + token + "/register"
 		}
 	} else {
 		d.MinOS = androidVersion(b.MinOs)

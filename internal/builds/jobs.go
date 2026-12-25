@@ -11,6 +11,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
+	"github.com/shipbeta/shipbeta/internal/notify"
 	"github.com/shipbeta/shipbeta/internal/parser"
 	"github.com/shipbeta/shipbeta/internal/store"
 )
@@ -47,8 +48,9 @@ func newJobs(s *Service) (*river.Client[pgx.Tx], error) {
 	river.AddWorker(workers, river.WorkFunc(s.workProcess))
 	river.AddWorker(workers, river.WorkFunc(s.workDeleteFiles))
 	river.AddWorker(workers, river.WorkFunc(s.workCleanup))
-	return river.NewClient(riverpgxv5.New(s.Store.Pool()), &river.Config{
-		Queues:     map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: maxWorkers}},
+	s.Notify.Register(workers)
+	client, err := river.NewClient(riverpgxv5.New(s.Store.Pool()), &river.Config{
+		Queues:     map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: maxWorkers}, notify.Queue: {MaxWorkers: 4}},
 		Workers:    workers,
 		Logger:     s.Log,
 		JobTimeout: jobTimeout,
@@ -58,6 +60,10 @@ func newJobs(s *Service) (*river.Client[pgx.Tx], error) {
 			func() (river.JobArgs, *river.InsertOpts) { return CleanupArgs{}, nil },
 			&river.PeriodicJobOpts{RunOnStart: true})},
 	})
+	if err == nil {
+		s.Notify.Use(client)
+	}
+	return client, err
 }
 
 func (s *Service) Start(ctx context.Context) error { return s.jobs.Start(ctx) }

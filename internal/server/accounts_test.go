@@ -27,7 +27,9 @@ type endpoint struct {
 	role         auth.Role
 }
 
-func (ep endpoint) at(id uuid.UUID) string { return strings.ReplaceAll(ep.path, "{id}", id.String()) }
+func (ep endpoint) at(id uuid.UUID) string {
+	return strings.NewReplacer("{id}", id.String(), "{testerId}", id.String()).Replace(ep.path)
+}
 
 // privateEndpoints reads the API description, so new endpoints are always tested.
 func privateEndpoints(t *testing.T) []endpoint {
@@ -54,8 +56,8 @@ func privateEndpoints(t *testing.T) []endpoint {
 			eps = append(eps, endpoint{strings.ToUpper(method), path, auth.Role(role)})
 		}
 	}
-	if public != 6 { // see who is signed in, set up, sign in, sign out, see an invite, join
-		t.Fatalf("%d endpoints are public, want 6", public)
+	if public != 8 { // see who is signed in, set up, sign in, sign out, see an invite, join, and two for forgotten passwords
+		t.Fatalf("%d endpoints are public, want 8", public)
 	}
 	return eps
 }
@@ -248,6 +250,12 @@ func bodyFor(ep endpoint, build uuid.UUID) any {
 		return map[string]any{"name": "taken over"}
 	case "PATCH /api/v1/builds/{id}":
 		return map[string]any{"notes": "taken over"}
+	case "POST /api/v1/groups", "PUT /api/v1/groups/{id}", "PUT /api/v1/devices/{id}":
+		return map[string]any{"name": "Taken over"}
+	case "POST /api/v1/groups/{id}/testers":
+		return map[string]any{"emails": []string{"eve@example.com"}}
+	case "POST /api/v1/device-export":
+		return map[string]any{}
 	case "PUT /api/v1/organization":
 		return map[string]any{"name": "Taken over"}
 	case "PUT /api/v1/members/{id}":
@@ -271,19 +279,24 @@ func TestOrganizationsAreSeparate(t *testing.T) {
 	e.api("POST", "/api/v1/invites", map[string]any{"label": "x", "role": "viewer"}, 201, &invite)
 	e.api("POST", "/api/v1/tokens", map[string]any{"name": "x", "role": "viewer"}, 201, &tok)
 	victim, _ := e.member(e.org(), auth.Developer)
+	group := e.group("QA", "ben@example.com")
+	device, err := e.app.store.UpsertDevice(t.Context(), store.UpsertDeviceParams{ID: store.NewID(), OrgID: e.org(), Udid: "X", Name: "Ben", Product: "iPhone18,3"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	intruder, _ := e.member(uuid.Nil, auth.Owner)
 	for _, ep := range privateEndpoints(t) {
 		takesID := strings.Contains(ep.path, "{id}")
 		if !takesID && ep.path != "/api/v1/links" {
 			continue
 		}
-		for _, id := range []uuid.UUID{app, build, link, upload, invite.ID, tok.ID, victim.id()} {
+		for _, id := range []uuid.UUID{app, build, link, upload, invite.ID, tok.ID, victim.id(), group.ID, group.Testers[0].ID, device.ID} {
 			if st, body := intruder.send(ep.method, ep.at(id), bodyFor(ep, build), nil); st != 404 {
 				t.Errorf("%s %s = %d, want 404: %s", ep.method, ep.at(id), st, body)
 			}
 		}
 	}
-	for _, path := range []string{"/api/v1/apps", "/api/v1/unfinished-builds"} {
+	for _, path := range []string{"/api/v1/apps", "/api/v1/unfinished-builds", "/api/v1/groups", "/api/v1/devices"} {
 		if _, body := intruder.send("GET", path, nil, nil); strings.TrimSpace(string(body)) != "[]" {
 			t.Errorf("%s shows another organization's data: %s", path, body)
 		}

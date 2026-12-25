@@ -2,12 +2,16 @@
 package config
 
 import (
+	"crypto/x509"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/shipbeta/shipbeta/internal/mail"
 )
 
 // AppName is the product name in lowercase.
@@ -26,6 +30,10 @@ type Config struct {
 	StorageDriver string // "local" or "s3"
 	StoragePath   string
 	S3            S3
+
+	Mail mail.Config
+	// DeviceCA replaces Apple's certificate in tests. It can't be set from outside.
+	DeviceCA *x509.Certificate
 }
 
 type S3 struct {
@@ -81,6 +89,19 @@ func load(getenv func(string) string) (Config, error) {
 	}
 	if len(c.SecretKey) < 32 {
 		errs = append(errs, errors.New("SHIPBETA_SECRET_KEY must be at least 32 characters (try: openssl rand -hex 32)"))
+	}
+	c.Mail = mail.Config{Host: get("SMTP_HOST", ""), User: get("SMTP_USER", ""), Password: get("SMTP_PASSWORD", ""),
+		From: get("SMTP_FROM", ""), Insecure: get("SMTP_INSECURE", "") == "true"}
+	if c.Mail.Enabled() {
+		if c.Mail.Port, err = strconv.Atoi(get("SMTP_PORT", "587")); err != nil || c.Mail.Port < 1 || c.Mail.Port > 65535 {
+			errs = append(errs, errors.New("SHIPBETA_SMTP_PORT must be a port number, usually 587 or 465"))
+		}
+		if u, err := url.Parse(c.PublicURL); err == nil && strings.Contains(u.Hostname(), ".") && net.ParseIP(u.Hostname()) == nil {
+			c.Mail.Name = u.Hostname()
+		}
+		if _, _, err := mail.ParseAddress(c.Mail.From); err != nil {
+			errs = append(errs, errors.New("SHIPBETA_SMTP_FROM must be the address emails come from, such as ShipBeta <builds@example.com>"))
+		}
 	}
 	if len(c.AdminToken) < 24 {
 		errs = append(errs, errors.New("SHIPBETA_ADMIN_TOKEN must be at least 24 characters (try: openssl rand -hex 24)"))

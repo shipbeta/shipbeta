@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -14,13 +15,22 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/shipbeta/shipbeta/internal/config"
+	"github.com/shipbeta/shipbeta/internal/mail"
 	"github.com/shipbeta/shipbeta/internal/server"
+	"github.com/shipbeta/shipbeta/internal/testfiles"
 )
+
+// tb lets the test file builders run outside a test.
+type tb struct{ testing.TB }
+
+func (tb) Helper()           {}
+func (tb) Fatal(args ...any) { panic(fmt.Sprint(args...)) }
 
 func main() {
 	if err := run(); err != nil {
@@ -62,6 +72,32 @@ func run() error {
 		cfg.S3 = config.S3{Endpoint: os.Getenv("SHIPBETA_TEST_S3_ENDPOINT"), Region: "auto", Bucket: bucket, UsePathStyle: true,
 			AccessKey: os.Getenv("SHIPBETA_TEST_S3_ACCESS_KEY"), SecretKey: os.Getenv("SHIPBETA_TEST_S3_SECRET_KEY")}
 	}
+	box := testfiles.NewMailbox()
+	defer box.Close()
+	cfg.Mail = mail.Config{Host: "127.0.0.1", Port: box.Port, From: "ShipBeta <builds@example.com>", Insecure: true}
+	side := http.NewServeMux()
+	// An iPhone app limited to the given device. It has no code, so it only shows up in the dashboard.
+	side.HandleFunc("GET /ipa", func(w http.ResponseWriter, r *http.Request) {
+		w.Write(testfiles.IPA{Info: map[string]any{"CFBundleDisplayName": "Harbor", "CFBundleIdentifier": "dev.shipbeta.harbor"},
+			Profile: map[string]any{"ProvisionedDevices": []string{r.FormValue("device")}, "ExpirationDate": time.Now().Add(time.Hour)}}.Bytes(tb{}))
+	})
+	// Registers a device directly. Real registration needs HTTPS and is covered by the server's tests.
+	side.HandleFunc("POST /device", func(w http.ResponseWriter, r *http.Request) {
+		c, err := pgx.Connect(r.Context(), u.String())
+		if err == nil {
+			defer c.Close(context.Background())
+			_, err = c.Exec(r.Context(), "INSERT INTO devices (id, org_id, udid, name, product) SELECT gen_random_uuid(), id, $1, $2, 'iPhone18,3' FROM organizations",
+				r.FormValue("udid"), r.FormValue("name"))
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+	})
+	side.HandleFunc("GET /mail", func(w http.ResponseWriter, _ *http.Request) { json.NewEncoder(w).Encode(box.All()) })
+	sideServer := &http.Server{Addr: "127.0.0.1:8098", Handler: side, ReadHeaderTimeout: 10 * time.Second}
+	go sideServer.ListenAndServe()
+	defer sideServer.Close()
+
 	app, err := server.New(ctx, cfg, slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
 	if err != nil {
 		return err

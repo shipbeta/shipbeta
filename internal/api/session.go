@@ -10,11 +10,14 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/shipbeta/shipbeta/internal/access"
 	"github.com/shipbeta/shipbeta/internal/auth"
 	"github.com/shipbeta/shipbeta/internal/store"
 )
 
 const sessionTTL = 30 * 24 * time.Hour
+
+var errNoEmail = huma.Error422UnprocessableEntity("This server can't send email yet. Whoever runs it needs to set SHIPBETA_SMTP_HOST.")
 
 var errTooMany = huma.Error429TooManyRequests("Too many attempts. Wait 15 minutes, then try again.")
 
@@ -30,6 +33,7 @@ type Session struct {
 	Organization   string `json:"organization,omitempty"`
 	Role           string `json:"role,omitempty" enum:"owner,admin,developer,viewer"`
 	SupportsIOS    bool   `json:"supportsIos" doc:"False when the public address isn't HTTPS, so iPhones can't install"`
+	CanEmail       bool   `json:"canEmail" doc:"True when the server can send email"`
 	MaxUploadBytes int64  `json:"maxUploadBytes"`
 }
 
@@ -46,10 +50,12 @@ func (a *API) sessionRoutes(h huma.API) {
 	register(h, op{"sign-in", http.MethodPost, "/session", "Sign in", "", 0}, a.signIn)
 	register(h, op{"sign-out", http.MethodDelete, "/session", "Sign out", "", 0}, a.signOut)
 	register(h, op{"change-password", http.MethodPut, "/me/password", "Change your password", auth.Viewer, 0}, a.changePassword)
+	register(h, op{"request-password-reset", http.MethodPost, "/password-reset", "Email a link to choose a new password", "", http.StatusAccepted}, a.requestReset)
+	register(h, op{"reset-password", http.MethodPut, "/password-reset", "Choose a new password with an emailed link", "", 0}, a.resetPassword)
 }
 
 func (a *API) session(user *store.User, org, role string) Session {
-	s := Session{SupportsIOS: a.Config.SupportsIOS(), MaxUploadBytes: a.Config.MaxUploadBytes, Organization: org, Role: role}
+	s := Session{SupportsIOS: a.Config.SupportsIOS(), CanEmail: a.Emails.Enabled(), MaxUploadBytes: a.Config.MaxUploadBytes, Organization: org, Role: role}
 	if user != nil {
 		s.User = &User{ID: user.ID, Name: user.Name, Email: user.Email}
 	}
@@ -235,5 +241,73 @@ func (a *API) changePassword(ctx context.Context, in *changePasswordInput) (*str
 	if err != nil {
 		return nil, a.fail("changing password", err)
 	}
+	return nil, nil
+}
+
+type requestResetInput struct {
+	clientInfo
+	Body struct {
+		Email string `json:"email" maxLength:"254"`
+	}
+}
+
+// requestReset answers the same whether or not the account exists.
+func (a *API) requestReset(ctx context.Context, in *requestResetInput) (*struct{}, error) {
+	if !a.Emails.Enabled() {
+		return nil, errNoEmail
+	}
+	email := strings.ToLower(strings.TrimSpace(in.Body.Email))
+	if !a.resets.Allow(in.ip(a.Config.ClientIPHeader)) {
+		return nil, errTooMany
+	}
+	u, err := a.Store.UserByEmail(ctx, email)
+	if err == nil && a.resets.Allow("user|"+u.ID.String()) {
+		err = a.Emails.PasswordReset(ctx, u.ID)
+	}
+	if err != nil && !store.IsNotFound(err) {
+		return nil, a.fail("requesting password reset", err)
+	}
+	return nil, nil
+}
+
+type resetPasswordInput struct {
+	clientInfo
+	Body struct {
+		Token    string `json:"token" maxLength:"1000"`
+		Password string `json:"password" minLength:"10" maxLength:"200"`
+	}
+}
+
+func (a *API) resetPassword(ctx context.Context, in *resetPasswordInput) (*struct{}, error) {
+	gone := huma.Error404NotFound("This link has expired or was already used. Ask for a new one on the sign-in page.")
+	var r access.Reset
+	if a.Access.Reset.Verify(in.Body.Token, &r) != nil {
+		return nil, gone
+	}
+	u, err := a.Store.UserByID(ctx, r.User)
+	if store.IsNotFound(err) || err == nil && access.Fingerprint(u.PasswordHash) != r.Password {
+		return nil, gone
+	} else if err != nil {
+		return nil, a.fail("resetting password", err)
+	}
+	hash := auth.HashPassword(in.Body.Password)
+	err = a.Store.InTx(ctx, func(_ pgx.Tx, q *store.Queries) error {
+		// Only if the password is still the one the link was made for.
+		n, err := q.ReplaceUserPassword(ctx, store.ReplaceUserPasswordParams{ID: u.ID, PasswordHash: hash, OldHash: u.PasswordHash})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return gone
+		}
+		return q.DeleteOtherSessions(ctx, store.DeleteOtherSessionsParams{UserID: u.ID, TokenHash: []byte{}})
+	})
+	if err != nil {
+		return nil, a.fail("resetting password", err)
+	}
+	// Earlier wrong guesses shouldn't lock out the new password.
+	email := strings.ToLower(u.Email)
+	a.signIns.Reset(in.ip(a.Config.ClientIPHeader) + "|" + email)
+	a.accounts.Reset(email)
 	return nil, nil
 }

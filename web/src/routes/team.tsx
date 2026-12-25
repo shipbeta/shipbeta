@@ -155,13 +155,14 @@ function MemberRow({ member, self, editable, canMakeOwner, onRemove }: { member:
 function InviteDialog({ onClose }: { onClose: () => void }) {
   const [role, setRole] = useState<Invite["role"]>("developer")
   const id = useId()
+  const { data: session } = useQuery(sessionQuery)
   const create = useMutation({
-    mutationFn: (label: string) => send(client.POST("/api/v1/invites", { body: { label, role } })),
+    mutationFn: ({ label, email }: Record<string, string>) => send(client.POST("/api/v1/invites", { body: { label: label!, role, email: email || undefined } })),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["invites"] }),
   })
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    create.mutate(formValues(e.currentTarget).label!)
+    create.mutate(formValues(e.currentTarget))
   }
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
@@ -171,13 +172,20 @@ function InviteDialog({ onClose }: { onClose: () => void }) {
             <DialogHeader>
               <DialogTitle className="text-xl font-semibold">Invite ready</DialogTitle>
               <DialogDescription>
-                Send this link to {create.data.label}. It works once, for 7 days, and won't be shown again.
+                {create.data.emailed
+                  ? `${create.data.label} is getting an email with this link. It works once, for 7 days.`
+                  : `Send this link to ${create.data.label}. It works once, for 7 days, and won't be shown again.`}
               </DialogDescription>
             </DialogHeader>
             <div className="flex min-w-0 gap-2">
               <Input readOnly aria-label="Invite link" value={create.data.url} onFocus={(e) => e.target.select()} className="min-w-0" />
               <CopyButton text={create.data.url ?? ""} />
             </div>
+            {create.variables?.email && !create.data.emailed && (
+              <p role="alert" className="text-sm font-medium text-destructive">
+                The email couldn't be sent, so send the link yourself.
+              </p>
+            )}
             <DialogFooter className="-mx-6 -mb-6 px-6">
               <Button variant="outline" onClick={onClose}>
                 Done
@@ -190,7 +198,8 @@ function InviteDialog({ onClose }: { onClose: () => void }) {
               <DialogTitle className="text-xl font-semibold">Invite someone</DialogTitle>
               <DialogDescription>You get a link to send them. They choose their own password.</DialogDescription>
             </DialogHeader>
-            <Field label="Who is it for?" name="label" required maxLength={100} autoComplete="off" placeholder="Ben" hint="A name or email, so you can tell invites apart." />
+            <Field label="Who is it for?" name="label" required maxLength={100} autoComplete="off" placeholder="Ben" hint="Their name, so you can tell invites apart." />
+            {session?.canEmail && <Field label="Email (optional)" name="email" type="email" maxLength={254} autoComplete="off" hint="We send them the link. Leave this out to send it yourself." />}
             <div className="grid gap-1.5">
               <Label htmlFor={id}>Role</Label>
               <Select id={id} aria-describedby={`${id}-help`} value={role} onChange={(e) => setRole(e.target.value as Invite["role"])}>

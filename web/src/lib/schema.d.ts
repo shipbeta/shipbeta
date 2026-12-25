@@ -116,6 +116,186 @@ export interface paths {
         patch: operations["update-build"];
         trace?: never;
     };
+    "/api/v1/device-export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Export devices as the file Apple's "Register Multiple Devices" page reads
+         * @description Needs at least the developer role.
+         */
+        post: operations["export-devices"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/device-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the link where people register a device
+         * @description Needs at least the developer role.
+         */
+        get: operations["get-device-link"];
+        put?: never;
+        /**
+         * Create the registration link, replacing the old one
+         * @description Needs at least the developer role.
+         */
+        post: operations["create-device-link"];
+        /**
+         * Turn off the registration link
+         * @description Needs at least the developer role.
+         */
+        delete: operations["delete-device-link"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List registered iPhones and iPads, newest first
+         * @description Needs at least the developer role.
+         */
+        get: operations["list-devices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/devices/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Rename a device
+         * @description Needs at least the developer role.
+         */
+        put: operations["rename-device"];
+        post?: never;
+        /**
+         * Delete a device
+         * @description Needs at least the developer role.
+         */
+        delete: operations["delete-device"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List tester groups with their testers
+         * @description Needs at least the developer role.
+         */
+        get: operations["list-groups"];
+        put?: never;
+        /**
+         * Create a tester group
+         * @description Needs at least the developer role.
+         */
+        post: operations["create-group"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/groups/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Rename a tester group
+         * @description Needs at least the developer role.
+         */
+        put: operations["rename-group"];
+        post?: never;
+        /**
+         * Delete a tester group and its links
+         * @description Needs at least the developer role.
+         */
+        delete: operations["delete-group"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/groups/{id}/testers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add testers to a group
+         * @description Needs at least the developer role.
+         */
+        post: operations["add-testers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/groups/{id}/testers/{testerId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a tester from a group
+         * @description Needs at least the developer role.
+         */
+        delete: operations["remove-tester"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/invites": {
         parameters: {
             query?: never;
@@ -342,6 +522,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/password-reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Choose a new password with an emailed link */
+        put: operations["reset-password"];
+        /** Email a link to choose a new password */
+        post: operations["request-password-reset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/session": {
         parameters: {
             query?: never;
@@ -506,6 +704,14 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AddTestersInputBody: {
+            /** @description Addresses, or "Name <user@example.com>" */
+            emails: string[] | null;
+        };
+        AddTestersOutputBody: {
+            /** Format: int64 */
+            added: number;
+        };
         App: {
             /** Format: int64 */
             buildCount: number;
@@ -527,6 +733,8 @@ export interface components {
             buildNumber?: string;
             /** Format: date-time */
             createdAt: string;
+            /** @description Ad Hoc and Development builds only, when devices are registered */
+            devices?: components["schemas"]["Coverage"];
             /** @description Why processing failed */
             error?: string;
             fileName: string;
@@ -572,7 +780,21 @@ export interface components {
             /** @description Every part, in order */
             parts: components["schemas"]["Item"][] | null;
         };
+        Coverage: {
+            /**
+             * Format: int64
+             * @description How many of them can install this build
+             */
+            included: number;
+            /**
+             * Format: int64
+             * @description Devices registered in your organization
+             */
+            registered: number;
+        };
         CreateInviteInputBody: {
+            /** @description Also send the link to this address */
+            email?: string;
             /** @description Who the invite is for, to tell invites apart */
             label: string;
             /** @enum {string} */
@@ -586,6 +808,8 @@ export interface components {
              * @description Leave out for a link that doesn't expire
              */
             expiresAt?: string;
+            /** @description Only let testers in this group open the link. They sign in with a link sent to their email. */
+            groupId?: string;
             /**
              * Format: int32
              * @description Leave out for no limit
@@ -595,6 +819,8 @@ export interface components {
             latest?: boolean;
             /** @description Only you see this */
             name?: string;
+            /** @description Email the group: now, and for every new build if the link follows the latest one */
+            notify?: boolean;
             /** @description At least 4 characters, or empty to remove the password. When changing a link, leave it out to keep the current one. */
             password?: string;
         };
@@ -624,6 +850,24 @@ export interface components {
             /** @description Also the ID of the build this upload creates */
             id: string;
             parts: components["schemas"]["UploadPart"][] | null;
+        };
+        Device: {
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description When it was first exported for Apple. Left out for new devices.
+             */
+            exportedAt?: string;
+            id: string;
+            model: string;
+            name: string;
+            testerEmail?: string;
+            udid: string;
+        };
+        DeviceLinkOutputBody: {
+            /** @description Left out when there is no link */
+            url?: string;
         };
         ErrorDetail: {
             /** @description Where the error occurred, e.g. 'body.items[3].tags' or 'path.thing-id' */
@@ -666,7 +910,27 @@ export interface components {
              */
             type: string;
         };
+        ExportInputBody: {
+            /** @description Leave out devices that were exported before */
+            onlyNew?: boolean;
+        };
+        ExportOutputBody: {
+            /** @description Save this as a .txt file */
+            content: string;
+            /** Format: int64 */
+            count: number;
+        };
+        Group: {
+            id: string;
+            name: string;
+            testers: components["schemas"]["Tester"][] | null;
+        };
+        GroupNameBody: {
+            name: string;
+        };
         Invite: {
+            /** @description Shown when the invite is created: whether the link was sent by email */
+            emailed?: boolean;
             /** Format: date-time */
             expiresAt: string;
             id: string;
@@ -696,6 +960,8 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             expiresAt?: string;
+            /** @description Only testers in this group can open the link */
+            groupId?: string;
             hasPassword: boolean;
             id: string;
             /**
@@ -706,6 +972,8 @@ export interface components {
             /** Format: int32 */
             installLimit?: number;
             name: string;
+            /** @description The group gets an email about new builds */
+            notify: boolean;
             /** @enum {string} */
             status: "active" | "expired" | "limit_reached" | "off";
             url: string;
@@ -723,6 +991,8 @@ export interface components {
             installLimit?: number;
             /** @description Only you see this */
             name?: string;
+            /** @description Email the group: now, and for every new build if the link follows the latest one */
+            notify?: boolean;
             /** @description At least 4 characters, or empty to remove the password. When changing a link, leave it out to keep the current one. */
             password?: string;
         };
@@ -745,8 +1015,18 @@ export interface components {
              */
             tokenCount: number;
         };
+        RenameDeviceInputBody: {
+            name: string;
+        };
         RenameInputBody: {
             name: string;
+        };
+        RequestResetInputBody: {
+            email: string;
+        };
+        ResetPasswordInputBody: {
+            password: string;
+            token: string;
         };
         SeeInviteInputBody: {
             token: string;
@@ -757,6 +1037,8 @@ export interface components {
             role: "admin" | "developer" | "viewer";
         };
         Session: {
+            /** @description True when the server can send email */
+            canEmail: boolean;
             /** Format: int64 */
             maxUploadBytes: number;
             organization?: string;
@@ -781,6 +1063,17 @@ export interface components {
         SignInInputBody: {
             email: string;
             password: string;
+        };
+        Tester: {
+            email: string;
+            id: string;
+            /** @description The app and version they installed last */
+            lastInstall?: string;
+            /** Format: date-time */
+            lastInstallAt?: string;
+            name?: string;
+            /** @description They turned off emails about new builds */
+            unsubscribed: boolean;
         };
         Token: {
             /** Format: date-time */
@@ -1063,6 +1356,404 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Build"];
                 };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "export-devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExportInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-device-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceLinkOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "create-device-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceLinkOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-device-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Device"][] | null;
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "rename-device": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameDeviceInputBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-device": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Group"][] | null;
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "create-group": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GroupNameBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Group"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "rename-group": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GroupNameBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-group": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "add-testers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddTestersInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddTestersOutputBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "remove-tester": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                testerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Error */
             default: {
@@ -1495,6 +2186,68 @@ export interface operations {
         responses: {
             /** @description No Content */
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "reset-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResetPasswordInputBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "request-password-reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequestResetInputBody"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };

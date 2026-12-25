@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query"
 import { getRouteApi, Link as RouterLink, useNavigate } from "@tanstack/react-router"
-import { ArrowLeftIcon, EllipsisIcon, QrCodeIcon } from "lucide-react"
+import { EllipsisIcon, QrCodeIcon } from "lucide-react"
 import { useId, useState, type FormEvent } from "react"
 import { AppIcon } from "@/components/app-icon"
 import { Confirm } from "@/components/confirm"
@@ -14,7 +14,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { UploadButton } from "@/components/uploads"
-import { appQuery, canEdit, client, isAdmin, linksQuery, queryClient, send, sessionQuery, type App, type Build, type Link } from "@/lib/api"
+import { appQuery, canEdit, client, groupsQuery, isAdmin, linksQuery, queryClient, send, sessionQuery, type App, type Build, type Link } from "@/lib/api"
 import { ago, buildLabel, fileSize, fullDate, linkRules, linkStatus, plural, signingLabel } from "@/lib/format"
 
 const route = getRouteApi("/apps/$appId")
@@ -61,9 +61,6 @@ export function AppPage() {
 
   return (
     <>
-      <RouterLink to="/" className="mb-5 inline-flex items-center gap-1.5 rounded-md text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
-        <ArrowLeftIcon className="size-4" /> Apps
-      </RouterLink>
       <header className="mb-9 flex flex-wrap items-center gap-x-5 gap-y-4">
         <AppIcon build={latest} name={app.data.name} className="size-18" />
         <div className="min-w-0 flex-1 basis-56">
@@ -150,6 +147,7 @@ export function AppPage() {
 function BuildRow({ build, editable, onOpen }: { build: Build; editable: boolean; onOpen: (kind: "share" | "notes" | "delete") => void }) {
   const problem = build.installProblem
   const facts = [fileSize(build.sizeBytes), signingLabel[build.signing ?? ""], plural(build.installCount, "install")].filter(Boolean)
+  const missing = build.devices ? build.devices.registered - build.devices.included : 0
   return (
     <li className="p-4">
       <div className="flex items-start gap-4">
@@ -195,6 +193,14 @@ function BuildRow({ build, editable, onOpen }: { build: Build; editable: boolean
         <p className="mt-3 flex items-start gap-2 text-sm">
           <StatusFlag status="failed" className="mt-0.5" />
           {problem}
+        </p>
+      )}
+      {!problem && missing > 0 && (
+        <p className="mt-3 text-sm">
+          {plural(missing, "registered device")} can't install this build.{" "}
+          <RouterLink to="/devices" className="text-primary underline underline-offset-4">
+            See devices
+          </RouterLink>
         </p>
       )}
       {build.notes && <p className="mt-3 max-w-prose text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{build.notes}</p>}
@@ -245,6 +251,7 @@ function NotesDialog({ build, onClose }: { build: Build; onClose: () => void }) 
 
 function Links({ app, builds, editable }: { app: App; builds: Build[]; editable: boolean }) {
   const { data: links = [], error } = useQuery(linksQuery(app.id))
+  const { data: groups = [] } = useQuery({ ...groupsQuery, enabled: editable })
   const [open, setOpen] = useState<{ kind: "qr" | "edit" | "off"; link: Link }>()
   const [showInactive, setShowInactive] = useState(false)
   const active = links.filter((l) => l.status === "active")
@@ -261,6 +268,7 @@ function Links({ app, builds, editable }: { app: App; builds: Build[]; editable:
       <div className="min-w-0 flex-1 text-sm">
         <p className="truncate font-medium">{l.name || target(l)}</p>
         {l.name && <p className="text-muted-foreground">{target(l)}</p>}
+        {l.groupId && <p className="text-muted-foreground">Only for {groups.find((g) => g.id === l.groupId)?.name ?? "a tester group"}</p>}
         <p className="text-muted-foreground">{[...(l.status === "active" ? [] : [linkStatus[l.status]]), ...linkRules(l)].join(", ")}</p>
       </div>
       {l.status === "active" && (

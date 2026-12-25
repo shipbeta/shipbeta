@@ -60,7 +60,7 @@ fuzz:
 
 services:
 	@docker inspect $(PG) >/dev/null 2>&1 || docker run -d --rm --name $(PG) -p 127.0.0.1:15432:5432 \
-	  -e POSTGRES_PASSWORD=test -e POSTGRES_DB=shipbeta postgres:18-alpine >/dev/null
+	  -e POSTGRES_PASSWORD=test -e POSTGRES_DB=shipbeta postgres:18-alpine -c max_connections=400 >/dev/null
 	@docker inspect $(S3) >/dev/null 2>&1 || docker run -d --rm --name $(S3) -p 127.0.0.1:18333:8333 \
 	  -e AWS_ACCESS_KEY_ID=testkey -e AWS_SECRET_ACCESS_KEY=testsecret \
 	  chrislusf/seaweedfs:latest server -s3 -dir=/data >/dev/null

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/shipbeta/shipbeta/internal/config"
+	"github.com/shipbeta/shipbeta/internal/notify"
 	"github.com/shipbeta/shipbeta/internal/server"
 )
 
@@ -29,8 +30,14 @@ func main() {
 				os.Exit(1)
 			}
 			return
+		case "test-email":
+			if err := testEmail(os.Args[2:]); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
 		default:
-			fmt.Fprintf(os.Stderr, "Unknown command %q. Run without a command to start the server, or use \"reset-password EMAIL\".\n", os.Args[1])
+			fmt.Fprintf(os.Stderr, "Unknown command %q. Run without a command to start the server, or use \"reset-password EMAIL\" or \"test-email EMAIL\".\n", os.Args[1])
 			os.Exit(2)
 		}
 	}
@@ -91,6 +98,26 @@ func resetPassword(args []string) error {
 		return err
 	}
 	fmt.Printf("New password for %s: %s\nSign in with it, then change it on the Account page.\n", args[0], password)
+	return nil
+}
+
+// testEmail helps people get their mail settings right.
+func testEmail(args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: shipbeta test-email EMAIL")
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("configuration problem:\n%w", err)
+	}
+	if !cfg.Mail.Enabled() {
+		return errors.New("SHIPBETA_SMTP_HOST isn't set, so email is off")
+	}
+	emails := notify.Service{Mail: cfg.Mail, PublicURL: cfg.PublicURL}
+	if err := emails.Test(context.Background(), args[0]); err != nil {
+		return err
+	}
+	fmt.Printf("%s accepted the email for %s. Check that it arrives.\n", cfg.Mail.Host, args[0])
 	return nil
 }
 
