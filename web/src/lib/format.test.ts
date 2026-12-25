@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { Build, Link } from "./api"
-import { ago, buildLabel, fileSize, installProblem, linkRules } from "./format"
+import { ago, buildLabel, fileSize, linkRules } from "./format"
 
 const now = Date.parse("2026-12-25T12:00:00Z")
 const build = (b: Partial<Build>) => ({ version: "1.2.0", buildNumber: "10", ...b }) as Build
@@ -21,12 +21,6 @@ describe("format", () => {
   it("doesn't repeat a version that equals its build number", () => {
     expect(buildLabel(build({}))).toBe("1.2.0 (10)")
     expect(buildLabel(build({ version: "7", buildNumber: "7" }))).toBe("7")
-  })
-  it("warns about builds iPhones will refuse", () => {
-    expect(installProblem(build({ signing: "app_store" }))).toMatch(/App Store/)
-    expect(installProblem(build({ signing: "ad_hoc", profileExpiresAt: "2026-01-01T00:00:00Z" }), now)).toMatch(/expired/)
-    expect(installProblem(build({ signing: "ad_hoc", profileExpiresAt: "2027-01-01T00:00:00Z" }), now)).toBeUndefined()
-    expect(installProblem(build({}))).toBeUndefined()
   })
   it("describes link rules", () => {
     expect(linkRules(link({ installCount: 1 }))).toEqual(["1 install"])

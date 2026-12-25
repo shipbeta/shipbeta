@@ -537,6 +537,8 @@ export interface components {
              * @description Installs started from share links
              */
             installCount: number;
+            /** @description Why phones will refuse this build, if that is already known */
+            installProblem?: string;
             /** @description iOS version or Android API level */
             minOs?: string;
             name?: string;

@@ -1,4 +1,7 @@
 /bin/
+/shipbeta
+/shipbeta.exe
+/release/
 /data/
 .env
 .env.*

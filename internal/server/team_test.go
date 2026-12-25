@@ -323,3 +323,15 @@ func TestSetupComesBeforeInvites(t *testing.T) {
 	e.browser().want(201, "POST", "/api/v1/setup", owner, nil)
 	e.api("POST", "/api/v1/invites", map[string]any{"label": "x", "role": "admin"}, 201, nil)
 }
+
+func (e *env) query(dest any, q string) {
+	e.Helper()
+	db, err := pgx.Connect(e.Context(), e.cfg.DatabaseURL)
+	if err != nil {
+		e.Fatal(err)
+	}
+	defer db.Close(e.Context())
+	if err := db.QueryRow(e.Context(), q).Scan(dest); err != nil {
+		e.Fatal(err)
+	}
+}

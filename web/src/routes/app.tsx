@@ -15,7 +15,7 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { UploadButton } from "@/components/uploads"
 import { appQuery, canEdit, client, isAdmin, linksQuery, queryClient, send, sessionQuery, type App, type Build, type Link } from "@/lib/api"
-import { ago, buildLabel, fileSize, fullDate, installProblem, linkRules, linkStatus, plural, signingLabel } from "@/lib/format"
+import { ago, buildLabel, fileSize, fullDate, linkRules, linkStatus, plural, signingLabel } from "@/lib/format"
 
 const route = getRouteApi("/apps/$appId")
 
@@ -148,7 +148,7 @@ export function AppPage() {
 }
 
 function BuildRow({ build, editable, onOpen }: { build: Build; editable: boolean; onOpen: (kind: "share" | "notes" | "delete") => void }) {
-  const problem = installProblem(build)
+  const problem = build.installProblem
   const facts = [fileSize(build.sizeBytes), signingLabel[build.signing ?? ""], plural(build.installCount, "install")].filter(Boolean)
   return (
     <li className="p-4">

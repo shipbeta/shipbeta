@@ -1,0 +1,70 @@
+name: Upload to ShipBeta
+description: Upload an IPA or APK to your ShipBeta server and get an install link.
+branding: { icon: upload-cloud, color: red }
+inputs:
+  file:
+    description: The IPA or APK to upload. A pattern such as build/*.apk works if it matches one file.
+    required: true
+  url:
+    description: The address of your ShipBeta server.
+    required: true
+  token:
+    description: An API token from your server. Keep it in a secret.
+    required: true
+  notes:
+    description: What changed, shown to testers. Uses the commit message if left out.
+  latest:
+    description: Set to true for a link that always installs the app's newest build.
+    default: "false"
+  password:
+    description: Ask testers for this password. Keep it in a secret.
+    default: "(not used)"
+  expires:
+    description: Stop the link after a time such as 12h, 7d or 2027-01-31.
+    default: "(not used)"
+  limit:
+    description: Stop the link after this many installs.
+    default: "(not used)"
+  comment:
+    description: Set to true to post the link on the pull request. Needs the "pull-requests write" permission.
+    default: "false"
+  github-token:
+    description: Used only to post the comment.
+    default: ${{ github.token }}
+outputs:
+  link:
+    description: The install link.
+    value: ${{ steps.upload.outputs.link }}
+  build-id:
+    description: The ID of the build.
+    value: ${{ steps.upload.outputs.build-id }}
+  version:
+    description: The version that was uploaded.
+    value: ${{ steps.upload.outputs.version }}
+runs:
+  using: composite
+  steps:
+    # Inputs are passed as variables and never placed inside a script, so text
+    # from a commit message or branch name can't run as a command.
+    - name: Get the ShipBeta tool
+      shell: bash
+      env:
+        ACTION_REF: ${{ github.action_ref }}
+        ACTION_REPOSITORY: ${{ github.action_repository }}
+      run: bash "$GITHUB_ACTION_PATH/install.sh"
+    - name: Upload
+      id: upload
+      shell: bash
+      env:
+        INPUT_FILE: ${{ inputs.file }}
+        SHIPBETA_URL: ${{ inputs.url }}
+        SHIPBETA_TOKEN: ${{ inputs.token }}
+        INPUT_PASSWORD: ${{ inputs.password }}
+        INPUT_NOTES: ${{ inputs.notes || github.event.head_commit.message || github.event.pull_request.title }}
+        INPUT_LATEST: ${{ inputs.latest }}
+        INPUT_EXPIRES: ${{ inputs.expires }}
+        INPUT_LIMIT: ${{ inputs.limit }}
+        INPUT_COMMENT: ${{ inputs.comment }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: bash "$GITHUB_ACTION_PATH/upload.sh"

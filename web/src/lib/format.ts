@@ -26,14 +26,6 @@ export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocal
 
 export const buildLabel = (b: Build) => (b.version === b.buildNumber ? b.version : `${b.version} (${b.buildNumber})`)
 
-/** Why an iPhone would refuse this build, if we already know it will. */
-export function installProblem(b: Build, now = Date.now()): string | undefined {
-  if (b.signing === "app_store") return "Signed for the App Store, so it can't be installed from a link. Export it as Ad Hoc or Release Testing."
-  if (b.signing === "none") return "Not signed, so iPhones won't install it."
-  if (b.profileExpiresAt && new Date(b.profileExpiresAt).getTime() < now) return "Its provisioning profile has expired. Export the app again."
-  return undefined
-}
-
 export const signingLabel: Record<string, string> = {
   ad_hoc: "Ad Hoc",
   development: "Development",

@@ -75,6 +75,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "installProblem": {
+            "description": "Why phones will refuse this build, if that is already known",
+            "type": "string"
+          },
           "minOs": {
             "description": "iOS version or Android API level",
             "type": "string"

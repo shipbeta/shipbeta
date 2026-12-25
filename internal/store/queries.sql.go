@@ -128,6 +128,41 @@ func (q *Queries) CountInstall(ctx context.Context, arg CountInstallParams) (int
 	return result.RowsAffected(), nil
 }
 
+const countInstalls = `-- name: CountInstalls :many
+SELECT build_id, count(*) AS installs FROM install_events
+WHERE org_id = $1 AND build_id = ANY($2::uuid[]) GROUP BY build_id
+`
+
+type CountInstallsParams struct {
+	OrgID    uuid.UUID
+	BuildIds []uuid.UUID
+}
+
+type CountInstallsRow struct {
+	BuildID  uuid.UUID
+	Installs int64
+}
+
+func (q *Queries) CountInstalls(ctx context.Context, arg CountInstallsParams) ([]CountInstallsRow, error) {
+	rows, err := q.db.Query(ctx, countInstalls, arg.OrgID, arg.BuildIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountInstallsRow
+	for rows.Next() {
+		var i CountInstallsRow
+		if err := rows.Scan(&i.BuildID, &i.Installs); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countOwners = `-- name: CountOwners :one
 SELECT count(*) FROM memberships WHERE org_id = $1 AND role = 'owner'
 `
@@ -1044,8 +1079,7 @@ func (q *Queries) ListApps(ctx context.Context, orgID uuid.UUID) ([]ListAppsRow,
 }
 
 const listBuilds = `-- name: ListBuilds :many
-SELECT builds.id, builds.org_id, builds.app_id, builds.status, builds.error, builds.file_name, builds.storage_key, builds.icon_key, builds.size_bytes, builds.sha256, builds.name, builds.version, builds.build_number, builds.min_os, builds.signing, builds.team_name, builds.profile_expires_at, builds.notes, builds.created_at, builds.created_by, (SELECT count(*) FROM install_events e WHERE e.build_id = builds.id) AS install_count
-FROM builds
+SELECT id, org_id, app_id, status, error, file_name, storage_key, icon_key, size_bytes, sha256, name, version, build_number, min_os, signing, team_name, profile_expires_at, notes, created_at, created_by FROM builds
 WHERE builds.org_id = $1 AND builds.app_id = $2 AND builds.status = 'ready'
     AND ($3::uuid IS NULL OR builds.id < $3::uuid)
 ORDER BY builds.id DESC LIMIT $4
@@ -1058,12 +1092,7 @@ type ListBuildsParams struct {
 	MaxRows int32
 }
 
-type ListBuildsRow struct {
-	Build        Build
-	InstallCount int64
-}
-
-func (q *Queries) ListBuilds(ctx context.Context, arg ListBuildsParams) ([]ListBuildsRow, error) {
+func (q *Queries) ListBuilds(ctx context.Context, arg ListBuildsParams) ([]Build, error) {
 	rows, err := q.db.Query(ctx, listBuilds,
 		arg.OrgID,
 		arg.AppID,
@@ -1074,31 +1103,30 @@ func (q *Queries) ListBuilds(ctx context.Context, arg ListBuildsParams) ([]ListB
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListBuildsRow
+	var items []Build
 	for rows.Next() {
-		var i ListBuildsRow
+		var i Build
 		if err := rows.Scan(
-			&i.Build.ID,
-			&i.Build.OrgID,
-			&i.Build.AppID,
-			&i.Build.Status,
-			&i.Build.Error,
-			&i.Build.FileName,
-			&i.Build.StorageKey,
-			&i.Build.IconKey,
-			&i.Build.SizeBytes,
-			&i.Build.Sha256,
-			&i.Build.Name,
-			&i.Build.Version,
-			&i.Build.BuildNumber,
-			&i.Build.MinOs,
-			&i.Build.Signing,
-			&i.Build.TeamName,
-			&i.Build.ProfileExpiresAt,
-			&i.Build.Notes,
-			&i.Build.CreatedAt,
-			&i.Build.CreatedBy,
-			&i.InstallCount,
+			&i.ID,
+			&i.OrgID,
+			&i.AppID,
+			&i.Status,
+			&i.Error,
+			&i.FileName,
+			&i.StorageKey,
+			&i.IconKey,
+			&i.SizeBytes,
+			&i.Sha256,
+			&i.Name,
+			&i.Version,
+			&i.BuildNumber,
+			&i.MinOs,
+			&i.Signing,
+			&i.TeamName,
+			&i.ProfileExpiresAt,
+			&i.Notes,
+			&i.CreatedAt,
+			&i.CreatedBy,
 		); err != nil {
 			return nil, err
 		}
