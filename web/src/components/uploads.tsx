@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { UploadIcon, XIcon } from "lucide-react"
 import { createContext, use, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react"
-import { StatusFlag } from "@/components/flags"
+import { StatusParcel } from "@/components/brand"
 import { Button } from "@/components/ui/button"
 import { canEdit, queryClient, sessionQuery, type Build } from "@/lib/api"
 import { buildLabel, fileSize } from "@/lib/format"
@@ -130,13 +130,14 @@ function DropTarget({ onDrop }: { onDrop: (files: Iterable<File>) => void }) {
   }, [onDrop])
   if (!over) return null
   return (
-    <div role="status" className="pointer-events-none fixed inset-0 z-50 grid place-items-center bg-flag-blue p-6 text-white">
-      <p className="version text-center text-4xl text-balance sm:text-6xl">Drop to upload</p>
+    <div role="status" className="pointer-events-none fixed inset-0 z-50 grid place-content-center justify-items-center gap-6 bg-primary p-6 text-primary-foreground">
+      <img src="/box.svg" alt="" className="w-72 sm:w-96" />
+      <p className="headline text-center text-6xl text-balance sm:text-8xl">Drop to upload</p>
     </div>
   )
 }
 
-const phaseFlag = { uploading: "processing", processing: "processing", ready: "ready", failed: "failed" } as const
+const phaseParcel = { uploading: "processing", processing: "processing", ready: "ready", failed: "failed" } as const
 
 function UploadDock({ uploads, onDismiss }: { uploads: Upload[]; onDismiss: (key: number) => void }) {
   if (uploads.length === 0) return null
@@ -150,7 +151,7 @@ function UploadDock({ uploads, onDismiss }: { uploads: Upload[]; onDismiss: (key
         const title = u.build ? `${u.build.name} ${buildLabel(u.build)}` : u.file.name
         return (
           <div key={u.key} className="flex items-start gap-3 p-3.5">
-            <StatusFlag status={phaseFlag[u.phase]} className="mt-0.5" />
+            <StatusParcel status={phaseParcel[u.phase]} className="mt-0.5" />
             <div className="min-w-0 flex-1 text-sm">
               <p className="truncate font-medium">{title}</p>
               <p role="status" className={u.phase === "failed" ? "text-destructive" : "text-muted-foreground"}>
@@ -166,7 +167,7 @@ function UploadDock({ uploads, onDismiss }: { uploads: Upload[]; onDismiss: (key
                   aria-valuenow={percent}
                   className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted"
                 >
-                  <div className="h-full bg-flag-yellow transition-[width]" style={{ width: `${percent}%` }} />
+                  <div className="h-full bg-primary transition-[width]" style={{ width: `${percent}%` }} />
                 </div>
               )}
             </div>

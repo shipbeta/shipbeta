@@ -76,6 +76,7 @@ jobs:
         with: { go-version-file: go.mod }
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
       - run: cd web && npm audit --audit-level=high
+      - run: cd site && npm audit --audit-level=high
   generated:
     runs-on: ubuntu-latest
     steps:
@@ -87,12 +88,23 @@ jobs:
         with: { node-version: 24, cache: npm, cache-dependency-path: web/package-lock.json }
       - name: Generated code is up to date
         run: make generate && git diff --exit-code
+  website:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: npm, cache-dependency-path: site/package-lock.json }
+      - run: cd site && npm ci --no-fund --no-audit && npm run build
+      - name: The dashboard's pictures are up to date
+        run: cd site && npm run art && git diff --exit-code
   image:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - name: Build the image and start it the way the guide says
+      - run: shellcheck deploy/setup.sh
+      - name: Build the image and start it from source
         working-directory: deploy
         run: |
           cp .env.example .env
@@ -103,3 +115,14 @@ jobs:
           id=$(curl -fsST ../testdata/apk/classic-1.apk -H "Authorization: Bearer $token" "http://localhost:8090/api/v1/builds?fileName=a.apk" | jq -r .id)
           for _ in $(seq 20); do [ "$(curl -fsS -H "Authorization: Bearer $token" "http://localhost:8090/api/v1/builds/$id" | jq -r .status)" = ready ] && exit 0; sleep 1; done
           docker compose logs; exit 1
+      - name: Set it up with the script, the way the guide says
+        run: |
+          (cd deploy && docker compose down -v)
+          docker tag shipbeta:local "ghcr.io/shipbeta/shipbeta:$(sed -n 's/^version=//p' deploy/setup.sh)"
+          SHIPBETA_FILES="file://$PWD/deploy" SHIPBETA_TRIES=0 sh deploy/setup.sh https://Builds.example.com/ > setup.log
+          grep -q "^Setup code: [0-9a-f]\{64\}$" setup.log
+          cd shipbeta && test "$(stat -c %a .env)" = 600
+          docker compose exec -T caddy wget -qO- http://app:8090/healthz
+          before=$(sha256sum .env)
+          if (cd .. && sh deploy/setup.sh other.example.com); then echo "It replaced an existing setup"; exit 1; fi
+          test "$before" = "$(sha256sum .env)"

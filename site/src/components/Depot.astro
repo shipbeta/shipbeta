@@ -1,0 +1,39 @@
+---
+import { scene, travel, view } from "../data/depot"
+---
+<div class="depot">
+  <svg viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`} role="img" aria-label="A depot sends parcels along a belt, through a scanner and into a phone, where each app appears" style={`--tx:${travel.x}px;--ty:${travel.y}px`} set:html={scene()} />
+  <button type="button" id="depot-pause">Pause</button>
+</div>
+
+<script>
+  const depot = document.querySelector<HTMLElement>(".depot")!
+  const button = document.getElementById("depot-pause")!
+  button.addEventListener("click", () => {
+    button.textContent = depot.classList.toggle("paused") ? "Play" : "Pause"
+  })
+  // Nothing moves while nobody can see it.
+  new IntersectionObserver(([e]) => depot.classList.toggle("away", !e!.isIntersecting)).observe(depot)
+</script>
+
+<style is:global>
+  .depot { position: relative; width: min(76rem, 100%); margin-inline: auto; }
+  .depot svg { display: block; width: 100%; height: auto; font-family: "Archivo Variable", system-ui, sans-serif; }
+  .depot .go { --t: 30s; transform: translate(calc(var(--tx) * var(--p)), calc(var(--ty) * var(--p))); animation: depot-go var(--t) calc(var(--p) * var(--t) * -1) linear infinite; }
+  @keyframes depot-go { from { transform: none; } to { transform: translate(var(--tx), var(--ty)); } }
+  /* An app fades while its new build is on the way in, then lands. */
+  .depot .got { --t: 30s; animation: depot-got var(--t) calc(var(--p) * var(--t) * -1) linear infinite; }
+  @keyframes depot-got { 0%, 84% { opacity: 1; transform: none; } 86%, 91% { opacity: 0.25; transform: scale(0.95); } 92.2% { opacity: 1; transform: scale(1.09); } 93.5%, 100% { opacity: 1; transform: none; } }
+  .depot .slats { animation: depot-slats 0.691s linear infinite; }
+  @keyframes depot-slats { to { transform: translateX(10px); } }
+  .depot .fan { transform-origin: 25px 20px; animation: depot-fan 5s linear infinite; }
+  @keyframes depot-fan { to { transform: rotate(360deg); } }
+  .depot .beam, .depot .lamp { animation: depot-beam 2s ease-in-out infinite alternate; }
+  @keyframes depot-beam { from { opacity: 0.45; } }
+  .depot.paused *, .depot.away * { animation-play-state: paused; }
+  .depot button { position: absolute; right: 0; bottom: 0.5rem; padding: 0.45rem 1rem; border: 2px solid rgb(255 255 255 / 0.55); background: #0f3b32; color: #fff; font: 700 0.95rem "Archivo Variable", system-ui, sans-serif; cursor: pointer; }
+  .depot button:hover { background: #fff; color: #0f3b32; }
+  @media (prefers-reduced-motion: reduce) { .depot button { display: none; } }
+  /* On a phone the scene is wider than the screen, so its details stay visible. */
+  @media (max-width: 48rem) { .depot { overflow: clip; } .depot svg { width: 168%; margin-left: -46%; } .depot button { right: 1.25rem; } }
+</style>

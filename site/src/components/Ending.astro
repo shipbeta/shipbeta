@@ -1,0 +1,27 @@
+---
+import { guides, repo } from "../data/site"
+const links = [
+  ...guides.map((g) => [g.title, `/guides/${g.id}/`]),
+  ["Report a security problem", `${repo}/blob/main/SECURITY.md`],
+  ["Contribute", `${repo}/blob/main/CONTRIBUTING.md`],
+]
+---
+<footer>
+  <!-- The last strip of tape, torn off at the end. -->
+  <div class="tape"><div class="wrap"><h2>Ready to ship?</h2><a class="btn" href="/#setup">Set up ShipBeta</a></div></div>
+  <div class="wrap foot">
+    <a class="brand" href="/"><img src="/logo.svg" alt="" width="32" height="32" /> ShipBeta</a>
+    <ul>{links.map(([text, href]) => <li><a href={href}>{text}</a></li>)}</ul>
+  </div>
+</footer>
+
+<style>
+  .tape { --tooth: 0.9rem; background: var(--orange); color: #1b1510; padding-block: clamp(3.5rem, 7vw, 6rem); margin-right: clamp(1.5rem, 9vw, 9rem);
+    mask: conic-gradient(from -135deg at right, #0000, #000 1deg 89deg, #0000 90deg) 100% 50% / var(--tooth) calc(var(--tooth) * 2) repeat-y, linear-gradient(#000 0 0) 0 0 / calc(100% - var(--tooth) + 1px) 100% no-repeat; }
+  .tape .wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2rem; }
+  .tape h2 { font-size: clamp(3.2rem, 9.5vw, 9rem); }
+  .tape .btn { background: #1b1510; color: #fff; font-size: 1.3rem; padding: 1.1rem 2rem; }
+  .tape .btn:hover { background: #fff; color: #1b1510; }
+  .foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1.5rem 3rem; padding-block: 3rem; }
+  ul { display: flex; flex-wrap: wrap; gap: 0.6rem 1.8rem; list-style: none; margin: 0; padding: 0; font-size: 1rem; }
+</style>

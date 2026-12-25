@@ -18,9 +18,9 @@ const root = createRootRoute({
   component: Layout,
   notFoundComponent: () => (
     <div className="grid gap-3">
-      <h1 className="version text-2xl">There's nothing here</h1>
+      <h1 className="headline text-4xl">There's nothing here</h1>
       <p>
-        <Link to="/" className="text-primary underline underline-offset-4">
+        <Link to="/" className="font-medium underline decoration-primary decoration-2 underline-offset-4">
           Go to your apps
         </Link>
       </p>

@@ -1,0 +1,70 @@
+---
+import Depot from "./Depot.astro"
+import { icon } from "../data/iso"
+---
+<section class="route" aria-labelledby="route">
+  <!-- It stands half in the section above. -->
+  <div class="stand wrap"><Depot /></div>
+  <div class="wrap">
+    <h2 id="route">Packed, labelled, delivered</h2>
+    <ol>
+      <li>
+        <div class="show">
+          <div class="dock"><Fragment set:html={icon("lantern", 44)} /><div><b>Lantern.ipa</b><span>Uploading 64% of 48.2 MB</span><i><i></i></i></div></div>
+          <div class="dock done"><Fragment set:html={icon("tideline", 44)} /><div><b>Tideline 3.1.0 (88)</b><span>Ready to share</span></div><em>Share</em></div>
+        </div>
+        <h3>You drop the build</h3>
+        <p>Drag an IPA or APK onto the page, or let your build server send it. ShipBeta reads the name, version and icon by itself.</p>
+      </li>
+      <li>
+        <div class="show rules">
+          <p><b>Who can open it</b><span>Only testers in QA</span></p>
+          <p><b>Email them new builds</b><u></u></p>
+          <p><b>Stop working after</b><span>Friday</span></p>
+          <p><b>Limit installs</b><span>25</span></p>
+        </div>
+        <h3>It gets one link</h3>
+        <p>Send it, or let people scan the code. Add a password, an end date or a limit. One link can always lead to your newest build.</p>
+      </li>
+      <li>
+        <div class="show phone">
+          <div><Fragment set:html={icon("tideline", 56)} /><p><b>Tideline</b><span>Version 3.1.0 (88)</span></p></div>
+          <strong>Install</strong>
+          <p class="ok">Ready to install on your iPhone 17</p>
+        </div>
+        <h3>They tap Install</h3>
+        <p>The page walks them through it on iPhone and Android. No account, no extra app, and nothing to look up.</p>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<style>
+  .route { display: flow-root; position: relative; background: var(--green); color: #fff; padding-bottom: clamp(5rem, 9vw, 8rem); }
+  .stand { margin-top: calc(clamp(9rem, 21vw, 19rem) * -1); }
+  .wrap + .wrap { padding-top: clamp(3rem, 6vw, 5rem); }
+  ol { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(2rem, 4vw, 4rem); list-style: none; margin: clamp(2.5rem, 5vw, 4.5rem) 0 0; padding: 0; }
+  li > p { margin-top: 0.6rem; color: #cfe3da; }
+  h3 { margin-top: 1.8rem; }
+  .show { height: 15.5rem; display: grid; align-content: center; gap: 0.8rem; color: #1b1510; font-size: 0.95rem; line-height: 1.35; }
+  .show svg { flex: none; }
+  .dock { display: flex; align-items: center; gap: 0.9rem; background: #fff; padding: 1rem 1.1rem; margin-right: 1.6rem; rotate: -1.2deg; }
+  .dock > div { flex: 1; min-width: 0; }
+  .dock.done { margin: 0 0 0 1.6rem; rotate: 1deg; }
+  .dock b, .dock span { display: block; }
+  .show span { color: #5d5046; }
+  .dock i { display: block; height: 0.45rem; background: #ece4da; margin-top: 0.5rem; }
+  .dock i i { width: 64%; background: var(--orange); margin: 0; }
+  .dock em { font-style: normal; font-weight: 800; background: var(--orange); padding: 0.4rem 0.9rem; }
+  .rules { background: #fff; padding: 0.4rem 1.3rem; gap: 0; }
+  .rules p { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 0.76rem 0; }
+  .rules p + p { border-top: 1px solid #e2d8cb; }
+  .rules u { width: 2.4rem; height: 1.35rem; border-radius: 1rem; background: radial-gradient(circle at calc(100% - 0.68rem) 50%, #fff 0.46rem, transparent 0.52rem) #0b7a4b; }
+  .phone { background: #fff; border: 0.6rem solid #0c1512; border-bottom: 0; border-radius: 2.2rem 2.2rem 0 0; width: min(17rem, 100%); padding: 1.9rem 1.2rem 0; align-content: start; }
+  .phone div { display: flex; gap: 0.8rem; align-items: center; }
+  .phone b { display: block; font-size: 1.15rem; }
+  .phone strong { background: #18181b; color: #fff; text-align: center; padding: 0.7rem; border-radius: 0.7rem; }
+  .phone .ok { color: #15803d; font-weight: 700; }
+  @media (max-width: 48rem) { .stand { width: 100%; margin-top: -10rem; } }
+  @media (max-width: 56rem) { ol { grid-template-columns: 1fr; gap: 3.5rem; max-width: 30rem; } .show { height: auto; min-height: 12rem; } .phone { min-height: 13.5rem; } }
+</style>

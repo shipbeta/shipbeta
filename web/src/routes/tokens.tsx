@@ -27,12 +27,12 @@ export function TokensPage() {
   return (
     <div className="max-w-3xl">
       <div className="mb-2 flex items-center justify-between gap-4">
-        <h1 className="version text-2xl">API tokens</h1>
+        <h1 className="headline text-4xl">API tokens</h1>
         <Button onClick={() => setCreating(true)}>Create token</Button>
       </div>
       <p className="mb-6 max-w-prose text-pretty text-muted-foreground">
         Let a script or build server use ShipBeta without anyone's password. See the{" "}
-        <a href="/api/docs" target="_blank" rel="noreferrer" className="text-primary underline underline-offset-4">
+        <a href="/api/docs" target="_blank" rel="noreferrer" className="font-medium underline decoration-primary decoration-2 underline-offset-4">
           API reference
         </a>
         .
@@ -40,7 +40,7 @@ export function TokensPage() {
       {tokens.data.length === 0 ? (
         <p className="rounded-lg border-2 border-dashed border-input/50 px-6 py-10 text-muted-foreground">No tokens yet. Create one for each place that uploads builds, so you can delete it on its own.</p>
       ) : (
-        <ul className="divide-y rounded-lg border bg-card">
+        <ul className="divide-y frame">
           {tokens.data.map((t) => {
             const expired = t.expiresAt && new Date(t.expiresAt).getTime() < Date.now()
             return (

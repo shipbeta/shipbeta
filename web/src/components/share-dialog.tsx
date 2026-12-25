@@ -133,7 +133,7 @@ function RulesForm({ appId, build, isLatest, link, onDone, onClose }: { appId: s
         {!link && groups.length === 0 && (
           <p className="text-sm text-muted-foreground">
             To limit it to certain people, first{" "}
-            <RouterLink to="/testers" className="text-primary underline underline-offset-4">
+            <RouterLink to="/testers" className="font-medium underline decoration-primary decoration-2 underline-offset-4">
               create a tester group
             </RouterLink>
             .

@@ -33,7 +33,7 @@ jobs:
 
 The link appears in the job summary with a QR code, and on the pull request if `comment` is `true`. Later runs update the same comment.
 
-| Input | |
+| Input | What it does |
 |---|---|
 | `file`, `url`, `token` | Required |
 | `notes` | What changed. Uses the commit message or pull request title if left out |
@@ -49,7 +49,7 @@ An empty `password`, `expires` or `limit` is an error, so a missing secret can't
 
 ## Fastlane
 
-Install the [tool](../README.md#command-line-tool) on the machine and set `SHIPBETA_URL` and `SHIPBETA_TOKEN`.
+Install the [tool](#anywhere-else) on the machine and set `SHIPBETA_URL` and `SHIPBETA_TOKEN`.
 
 ```ruby
 require "open3"
@@ -88,7 +88,7 @@ The link shows up as the job's environment, and later jobs can use `$SHIPBETA_LI
 
 ## Anywhere else
 
-The tool prints only the link as its result, so any script can use it:
+Download the command-line tool for your system from the [releases page](https://github.com/shipbeta/shipbeta/releases). It prints only the link as its result, so any script can use it:
 
 ```sh
 export SHIPBETA_URL=https://builds.example.com SHIPBETA_TOKEN=...

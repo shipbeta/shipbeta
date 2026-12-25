@@ -1,0 +1,129 @@
+---
+import { unboxed, unboxedView as v } from "../data/unboxed"
+import { version } from "../data/site"
+const script = `https://raw.githubusercontent.com/shipbeta/shipbeta/v${version}/deploy/setup.sh`
+const contents = [
+  ["The ShipBeta app", "Dashboard, install pages and API, in one small container."],
+  ["Its own database", "Postgres, set up and connected for you."],
+  ["An HTTPS certificate", "Arrives by itself and renews itself."],
+  ["Fresh, random keys", "Made on your server. Nobody else ever sees them."],
+]
+---
+<section class="setup" id="setup" aria-labelledby="setup-title">
+  <div class="slip">
+    <div class="head">
+      <div>
+        <h2 id="setup-title">What's in the box</h2>
+        <p class="intro">Your own ShipBeta, in about ten minutes. You need a Linux server with Docker, and a domain that points to it.</p>
+      </div>
+      <svg viewBox={`${v.x} ${v.y} ${v.w} ${v.h}`} role="img" aria-label="An opened parcel with a server, a database, a padlock and a key" set:html={unboxed()} />
+    </div>
+
+    <div class="order">
+      <div class="ask">
+        <label for="domain">Your domain</label>
+        <input id="domain" type="text" inputmode="url" placeholder="builds.example.com" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="domain-hint" />
+        <p id="domain-hint">We'll put it in the command. It stays in your browser.</p>
+      </div>
+      <div class="term">
+        <div class="bar"><span>On your server</span><button type="button" id="setup-copy">Copy</button></div>
+        <pre tabindex="0"><code id="setup-code">curl -fsSLO {script}
+sh setup.sh <mark id="cmd-domain">builds.example.com</mark></code></pre>
+        <div class="out">
+          <p class="then">Then you'll see</p>
+          <ul>
+            <li>Docker is ready</li>
+            <li>Files and fresh keys are in ./shipbeta</li>
+            <li>ShipBeta is running</li>
+            <li>https://<span data-domain>builds.example.com</span> works</li>
+          </ul>
+          <p>Open it, enter the setup code it prints, and create your account.</p>
+        </div>
+      </div>
+    </div>
+
+    <ul class="contents">
+      {contents.map(([what, more]) => <li><h3>{what}</h3><p>{more}</p></li>)}
+    </ul>
+    <p class="more">Prefer to do it by hand, use your own proxy, or keep files in Cloudflare R2? <a href="/guides/install/">Read the setup guide</a>.</p>
+  </div>
+</section>
+
+<style>
+  .setup { background: var(--green); padding: clamp(4rem, 8vw, 7rem) 1.25rem; }
+  /* A packing slip with a torn edge. */
+  .slip { --tooth: 1rem; width: min(72rem, 100%); margin-inline: auto; background: #fff; color: #1b1510; padding: clamp(2rem, 5vw, 4.5rem) clamp(1.3rem, 5vw, 4.5rem) clamp(3rem, 6vw, 5rem);
+    mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% 100% / calc(var(--tooth) * 2) var(--tooth) repeat-x, linear-gradient(#000 0 0) 0 0 / 100% calc(100% - var(--tooth) + 1px) no-repeat; }
+  .head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 27rem); gap: 2rem 3rem; align-items: center; }
+  .head svg { display: block; width: 100%; height: auto; font-family: "Archivo Variable", system-ui, sans-serif; }
+  .intro { max-width: 30rem; margin-top: 1.4rem; font-size: 1.25rem; color: #4b3a28; }
+
+  .order { margin-top: clamp(1.5rem, 3vw, 2.5rem); border: 3px solid #1b1510; }
+  .ask { padding: 1rem 1.4rem 1.1rem; }
+  .ask:focus-within { box-shadow: inset 0 0 0 4px var(--orange); }
+  .ask label { display: block; font-weight: 700; font-size: 1rem; }
+  .ask input { display: block; width: 100%; margin: 0; padding: 0.1rem 0; border: 0; background: none; color: inherit; font: 850 clamp(1.7rem, 5vw, 3.4rem) / 1.2 "Archivo Variable", system-ui, sans-serif; font-stretch: 76%; letter-spacing: -0.01em; caret-color: var(--orange); }
+  .ask input:focus { outline: 0; }
+  .ask input::placeholder { color: #85786a; opacity: 1; }
+  .ask p { font-size: 1rem; color: #5d5046; }
+  .ask p.bad { color: #a32608; font-weight: 700; }
+
+  .term { background: #1b1510; color: #fbeedd; }
+  .bar { display: flex; justify-content: space-between; align-items: center; padding: 0.9rem 1.4rem 0; font-size: 1rem; color: #cdb89d; }
+  .bar button { padding: 0.55rem 1.4rem; border: 0; background: var(--orange); color: #1b1510; font: 800 1.05rem "Archivo Variable", system-ui, sans-serif; cursor: pointer; }
+  .bar button:hover { background: #fff; }
+  .bar button:focus-visible { outline-color: #fff; }
+  /* Long lines wrap: nobody should have to scroll sideways to read a command. */
+  pre { margin: 0; padding: 0.6rem 1.4rem 1.4rem; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 1.02rem; line-height: 1.7; }
+  pre:focus-visible { outline-offset: -4px; }
+  mark { background: none; color: #ffb48e; font-weight: 700; }
+  .out { border-top: 1px dashed #6b5b49; padding: 1.1rem 1.4rem 1.4rem; font-size: 1rem; color: #cdb89d; }
+  .out ul { list-style: none; margin: 0.4rem 0 0.7rem; padding: 0; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.95rem; line-height: 1.75; color: #fbeedd; overflow-wrap: anywhere; }
+  .out li::before { content: "✓ "; color: #6fe3a5; }
+
+  .contents { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.8rem 2rem; list-style: none; margin: 2.6rem 0 0; padding: 0; }
+  .contents h3 { font-size: 1.35rem; }
+  .contents p { margin-top: 0.4rem; font-size: 1rem; color: #4b3a28; }
+  .more { margin-top: 2.4rem; border-top: 3px solid #1b1510; padding-top: 1.6rem; font-weight: 700; }
+  @media (max-width: 60rem) { .contents { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 48rem) { .head { grid-template-columns: minmax(0, 1fr); } .head svg { max-width: 24rem; margin-inline: auto; } }
+  @media (max-width: 34rem) { .contents { grid-template-columns: minmax(0, 1fr); } .ask, .bar, pre, .out { padding-inline: 1rem; } pre { font-size: 0.92rem; } }
+</style>
+
+<script>
+  const $ = (id: string) => document.getElementById(id)!
+  const input = $("domain") as HTMLInputElement
+  const hint = $("domain-hint")
+  const usual = hint.textContent
+  const example = input.placeholder
+
+  /** People paste addresses, so take the domain out of one. */
+  const clean = (v: string) => v.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "")
+  const valid = (d: string) => /^(?!-)[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z][a-z0-9-]*[a-z0-9]$/.test(d)
+
+  function show(final: boolean) {
+    const typed = clean(input.value)
+    const ok = valid(typed)
+    // Only a real domain goes into something people paste into a terminal.
+    const domain = ok ? typed : example
+    $("cmd-domain").textContent = domain
+    document.querySelectorAll("[data-domain]").forEach((e) => (e.textContent = domain))
+    const wrong = final && typed !== "" && !ok
+    hint.textContent = wrong ? "That isn't a domain. Use one like builds.example.com, without spaces." : usual
+    hint.classList.toggle("bad", wrong)
+    input.setAttribute("aria-invalid", String(wrong))
+  }
+  input.addEventListener("input", () => show(false))
+  input.addEventListener("change", () => show(true))
+
+  const copy = $("setup-copy")
+  copy.addEventListener("click", () => {
+    navigator.clipboard.writeText($("setup-code").textContent!).then(
+      () => {
+        copy.textContent = "Copied"
+        setTimeout(() => (copy.textContent = "Copy"), 1800)
+      },
+      () => (copy.textContent = "Select it instead"),
+    )
+  })
+</script>

@@ -1,0 +1,22 @@
+---
+import Base from "../../layouts/Base.astro"
+import Ending from "../../components/Ending.astro"
+import { guides } from "../../data/site"
+---
+<Base title="Guides | ShipBeta" description="How to set up ShipBeta, share builds with testers, upload from CI and keep it safe.">
+  <div class="wrap list">
+    <h1>Guides</h1>
+    <ul>{guides.map((g) => <li><a href={`/guides/${g.id}/`}><h2>{g.title}</h2><p>{g.about}</p></a></li>)}</ul>
+  </div>
+  <Ending slot="end" />
+</Base>
+
+<style>
+  .list { padding-block: clamp(2rem, 5vw, 4rem) clamp(4rem, 9vw, 8rem); }
+  ul { list-style: none; margin: clamp(2rem, 4vw, 3.5rem) 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.6rem; }
+  li a { display: block; height: 100%; padding: 1.8rem 1.8rem 2.2rem; background: #fff; color: #1b1510; border: 3px solid #1b1510; text-decoration: none; }
+  li a:hover { background: var(--orange); }
+  h2 { font-size: 2.4rem; }
+  li p { margin-top: 0.7rem; }
+  @media (max-width: 44rem) { ul { grid-template-columns: minmax(0, 1fr); } }
+</style>

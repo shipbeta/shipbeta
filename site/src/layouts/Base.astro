@@ -1,0 +1,35 @@
+---
+import "@fontsource-variable/archivo/wdth.css"
+import "../styles.css"
+interface Props { title: string; description: string; bare?: boolean }
+const { title, description, bare } = Astro.props
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <link rel="icon" href="/logo.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    {!bare && (
+      <a class="skip" href="#main">Skip to content</a>
+      <header class="top wrap">
+        <a class="brand" href="/"><img src="/logo.svg" alt="" width="32" height="32" /> ShipBeta</a>
+        <nav aria-label="Main">
+          <a href="/#setup">Set it up</a>
+          <a href="/#questions">Questions</a>
+          <a href="/guides/">Guides</a>
+          <a href="https://github.com/shipbeta/shipbeta">GitHub</a>
+        </nav>
+      </header>
+    )}
+    <main id="main"><slot /></main>
+    <slot name="end" />
+  </body>
+</html>

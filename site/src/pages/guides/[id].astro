@@ -1,0 +1,113 @@
+---
+import { getCollection, render } from "astro:content"
+import Base from "../../layouts/Base.astro"
+import { guides, repo } from "../../data/site"
+
+export async function getStaticPaths() {
+  const entries = await getCollection("guides")
+  const missing = entries.filter((e) => !guides.some((g) => g.id === e.id))
+  if (missing.length) throw new Error(`Add these to src/data/site.ts: ${missing.map((e) => e.id)}`)
+  return entries.map((entry) => ({ params: { id: entry.id }, props: { entry } }))
+}
+const { entry } = Astro.props
+const { headings } = await render(entry)
+const at = guides.findIndex((g) => g.id === entry.id)
+const next = guides[at + 1]
+
+// Links between the files become links between the pages.
+const html = entry.rendered!.html
+  .replace(/href="([a-z]+)\.md(#[^"]*)?"/g, (all, id, hash = "") => {
+    if (!guides.some((g) => g.id === id)) throw new Error(`${entry.id}.md links to ${all}, which isn't a guide`)
+    return `href="/guides/${id}/${hash}"`
+  })
+  .replace(/href="\.\.\/([^"]+)"/g, `href="${repo}/blob/main/$1"`)
+  .replace(/<table>/g, '<div class="table" tabindex="0"><table>')
+  .replace(/<\/table>/g, "</table></div>")
+---
+<Base title={`${headings[0]!.text} | ShipBeta`} description={guides[at]!.about}>
+  <div class="sheet">
+    <div class="wrap page">
+      <nav aria-label="Guides">
+        <ul>
+          {guides.map((g) => (
+            <li>
+              <a href={`/guides/${g.id}/`} aria-current={g.id === entry.id ? "page" : undefined}>{g.title}</a>
+              {g.id === entry.id && <ul>{headings.filter((h) => h.depth === 2).map((h) => <li><a href={`#${h.slug}`}>{h.text}</a></li>)}</ul>}
+            </li>
+          ))}
+        </ul>
+      </nav>
+      <article>
+        <Fragment set:html={html} />
+        <p class="after">
+          {next && <a class="btn" href={`/guides/${next.id}/`}>Next: {next.title}</a>}
+          <a href={`${repo}/edit/main/docs/${entry.id}.md`}>Improve this page</a>
+        </p>
+      </article>
+    </div>
+  </div>
+  <Fragment slot="end"><footer class="wrap foot"><a class="brand" href="/"><img src="/logo.svg" alt="" width="32" height="32" /> ShipBeta</a><p>Free and open source, under the AGPL.</p></footer></Fragment>
+</Base>
+
+<style>
+  .sheet { background: #fff; color: #1b1510; }
+  .page { display: grid; grid-template-columns: 15.5rem minmax(0, 46rem); gap: clamp(2rem, 6vw, 6rem); padding-block: clamp(2.5rem, 5vw, 4.5rem) 6rem; align-items: start; }
+  nav { position: sticky; top: 2rem; font-size: 1rem; }
+  nav ul { list-style: none; margin: 0; padding: 0; }
+  nav a { display: block; padding: 0.4rem 0.8rem; text-decoration: none; }
+  nav a:hover { text-decoration: underline; }
+  nav > ul > li > a { font-weight: 750; }
+  nav a[aria-current] { background: var(--orange); color: #1b1510; }
+  nav ul ul { margin: 0.4rem 0 0.9rem; }
+  nav ul ul a { padding: 0.25rem 0.8rem; color: #5d5046; line-height: 1.35; }
+  article :global(h1) { font-size: clamp(2.8rem, 6vw, 4.6rem); margin-bottom: 1.6rem; }
+  article :global(h2) { font-size: 2rem; font-stretch: 86%; font-weight: 800; line-height: 1.1; letter-spacing: -0.01em; margin: 3.2rem 0 0.9rem; scroll-margin-top: 1.5rem; }
+  article :global(p), article :global(ul), article :global(ol) { margin: 0 0 1.1rem; }
+  article :global(li + li) { margin-top: 0.4rem; }
+  article :global(a:not(.btn)) { text-decoration-color: var(--orange); text-decoration-thickness: 2px; }
+  article :global(code) { font-size: 0.9em; background: #f6ecdd; padding: 0.12em 0.35em; overflow-wrap: anywhere; }
+  article :global(.code) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; margin: 0 0 1.4rem; background: #1b1510; }
+  article :global(pre) { margin: 0; padding: 1.1rem 1.3rem; background: #1b1510 !important; color: #fbeedd; overflow-x: auto; font-size: 0.95rem; line-height: 1.7; }
+  article :global(pre code) { background: none; padding: 0; font-size: 1em; overflow-wrap: normal; }
+  article :global(.code button) { margin: 0.8rem 0.8rem 0.8rem 0.4rem; padding: 0.35rem 0.9rem; border: 0; background: var(--orange); color: #1b1510; font: 800 0.92rem "Archivo Variable", system-ui, sans-serif; cursor: pointer; }
+  article :global(.code button:hover) { background: #fff; }
+  article :global(.table) { overflow-x: auto; margin: 0 0 1.4rem; }
+  article :global(table) { width: 100%; border-collapse: collapse; font-size: 1rem; line-height: 1.45; }
+  article :global(th), article :global(td) { text-align: left; vertical-align: top; padding: 0.7rem 1rem 0.7rem 0; border-bottom: 1px solid #dccfbd; }
+  article :global(thead th) { border-bottom: 3px solid #1b1510; }
+  article :global(blockquote) { margin: 0 0 1.4rem; padding: 0.9rem 1.2rem; background: #f6ecdd; }
+  article :global(blockquote p:last-child) { margin: 0; }
+  .after { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem 2rem; margin-top: 4rem !important; border-top: 3px solid #1b1510; padding-top: 1.6rem; }
+  .after .btn:hover { background: #1b1510; color: #fff; }
+  .foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem 3rem; padding-block: 2.5rem; }
+  @media (max-width: 60rem) { .page { grid-template-columns: minmax(0, 1fr); } nav { position: static; border-bottom: 3px solid #1b1510; padding-bottom: 1rem; } nav > ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.2rem; } nav ul ul { display: none; } }
+  @media (prefers-color-scheme: dark) {
+    .sheet { background: #17120d; color: #fbeedd; }
+    nav ul ul a { color: #cdb89d; }
+    article :global(code), article :global(blockquote) { background: #33261a; }
+    article :global(pre), article :global(.code) { background: #0c0906 !important; }
+    article :global(th), article :global(td) { border-color: #4b3b2b; }
+    article :global(thead th), .after, nav { border-color: #fbeedd; }
+  }
+</style>
+
+<script>
+  document.querySelectorAll<HTMLElement>("article pre").forEach((pre) => {
+    const box = document.createElement("div")
+    box.className = "code"
+    pre.replaceWith(box)
+    const button = document.createElement("button")
+    button.type = "button"
+    button.textContent = "Copy"
+    button.addEventListener("click", () =>
+      navigator.clipboard.writeText(pre.textContent!.trimEnd()).then(
+        () => {
+          button.textContent = "Copied"
+          setTimeout(() => (button.textContent = "Copy"), 1800)
+        },
+        () => (button.textContent = "Select it instead"),
+      ),
+    )
+    box.append(pre, button)
+  })
+</script>

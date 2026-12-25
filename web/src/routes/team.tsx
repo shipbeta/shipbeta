@@ -29,10 +29,10 @@ export function TeamPage() {
   return (
     <div className="max-w-3xl">
       <div className="mb-5 flex items-center justify-between gap-4">
-        <h1 className="version text-2xl">Team</h1>
+        <h1 className="headline text-4xl">Team</h1>
         {admin && <Button onClick={() => setOpen({ kind: "invite" })}>Invite someone</Button>}
       </div>
-      <ul className="divide-y rounded-lg border bg-card">
+      <ul className="divide-y frame">
         {members.data.map((m) => (
           <MemberRow
             key={m.id}
@@ -49,8 +49,8 @@ export function TeamPage() {
 
       {admin && (invites.data?.length ?? 0) > 0 && (
         <section className="mt-10">
-          <h2 className="mb-3 font-semibold">Open invites</h2>
-          <ul className="divide-y rounded-lg border bg-card">
+          <h2 className="version mb-3 text-xl">Open invites</h2>
+          <ul className="divide-y frame">
             {invites.data?.map((i) => (
               <li key={i.id} className="flex items-center gap-4 p-4">
                 <div className="min-w-0 flex-1 text-sm">

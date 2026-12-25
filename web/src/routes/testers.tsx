@@ -28,12 +28,12 @@ export function TestersPage() {
   return (
     <div className="max-w-3xl">
       <div className="mb-2 flex items-center justify-between gap-4">
-        <h1 className="version text-2xl">Testers</h1>
+        <h1 className="headline text-4xl">Testers</h1>
         <Button onClick={() => setOpen({ kind: "create" })}>Create group</Button>
       </div>
       <p className="mb-6 max-w-prose text-pretty text-muted-foreground">Put testers in a group, then share a build with that group. Only they can open the link, and they can get an email for every new build.</p>
       {session && !session.canEmail && (
-        <p className="mb-6 rounded-lg border border-flag-yellow bg-card p-3.5 text-sm">
+        <p className="mb-6 rounded-lg border border-notice bg-card p-3.5 text-sm">
           This server can't send email yet, so you can't share with groups. Whoever runs it needs to set <code className="font-medium">SHIPBETA_SMTP_HOST</code> and the other mail settings.
         </p>
       )}
@@ -104,7 +104,7 @@ function GroupSection({ group, onOpen }: { group: Group; onOpen: (o: Open) => vo
         </DropdownMenu>
       </div>
       {testers.length > 0 && (
-        <ul className="divide-y rounded-lg border bg-card">
+        <ul className="divide-y frame">
           {testers.map((t) => (
             <li key={t.id} className="flex items-center gap-3 py-2.5 pr-2 pl-4 text-sm">
               <div className="min-w-0 flex-1">

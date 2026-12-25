@@ -35,12 +35,12 @@ export function DevicesPage() {
 
   return (
     <div className="max-w-3xl">
-      <h1 className="version text-2xl">Devices</h1>
+      <h1 className="headline text-4xl">Devices</h1>
       <p className="mt-2 mb-6 max-w-prose text-pretty text-muted-foreground">
         Apple only lets Ad Hoc and Development builds run on iPhones and iPads you've added to your developer account. Testers register theirs here, so nobody has to look up device IDs.
       </p>
       {session && !session.supportsIos && (
-        <p className="mb-6 rounded-lg border border-flag-yellow bg-card p-3.5 text-sm">
+        <p className="mb-6 rounded-lg border border-notice bg-card p-3.5 text-sm">
           iPhones can't register yet, because this server's address isn't HTTPS. Set <code className="font-medium">SHIPBETA_PUBLIC_URL</code> to an https:// address.
         </p>
       )}
@@ -68,13 +68,13 @@ export function DevicesPage() {
           <p className="text-muted-foreground">Nobody has registered a device yet. Testers can also register from the install page of an iPhone build.</p>
         ) : (
           <>
-            <ul className="divide-y rounded-lg border bg-card">
+            <ul className="divide-y frame">
               {devices.data.map((d) => (
                 <li key={d.id} className="flex items-center gap-3 py-3 pr-2 pl-4 text-sm">
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-medium">
                       {d.name}
-                      {!d.exportedAt && <span className="ml-2 rounded-sm bg-flag-yellow px-1.5 py-0.5 text-xs font-semibold text-[#10203a]">New</span>}
+                      {!d.exportedAt && <span className="ml-2 rounded-sm bg-notice px-1.5 py-0.5 text-xs font-bold text-[#1b1510]">New</span>}
                     </p>
                     <p className="text-muted-foreground">
                       {[d.model, d.testerEmail, `registered ${ago(d.createdAt)}`].filter(Boolean).join(", ")}
@@ -102,7 +102,7 @@ export function DevicesPage() {
               <li>Export the new devices.</li>
               <li>
                 Open{" "}
-                <a href="https://developer.apple.com/account/resources/devices/add" target="_blank" rel="noreferrer" className="text-primary underline underline-offset-4">
+                <a href="https://developer.apple.com/account/resources/devices/add" target="_blank" rel="noreferrer" className="font-medium underline decoration-primary decoration-2 underline-offset-4">
                   Register a New Device
                 </a>{" "}
                 on Apple's site, choose "Register Multiple Devices" and upload the file.
@@ -143,7 +143,7 @@ function RegistrationLink() {
   if (!link.data) return link.error ? <p role="alert">{link.error.message}</p> : null
   const url = link.data.url
   return (
-    <section className="rounded-lg border bg-card p-5">
+    <section className="frame p-5">
       <h2 className="font-semibold">Registration link</h2>
       <p className="mt-1 mb-4 max-w-prose text-sm text-muted-foreground">Send this to anyone who should test on an iPhone or iPad. They open it in Safari and follow the steps.</p>
       {url ? (

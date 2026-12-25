@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
 import { useState, type FormEvent, type ReactNode } from "react"
-import { Logo } from "@/components/flags"
+import { Logo } from "@/components/brand"
 import { Field, FormError, formValues } from "@/components/form"
 import { Button } from "@/components/ui/button"
 import { client, queryClient, send, type Session } from "@/lib/api"
@@ -9,16 +9,21 @@ import { roleCan } from "@/lib/format"
 
 function Welcome({ title, intro, children }: { title: string; intro: string; children: ReactNode }) {
   return (
-    <main className="mx-auto grid min-h-svh w-full max-w-md content-center gap-8 px-5 py-12">
-      <div>
-        <p className="mb-8 flex items-center gap-2.5 text-lg font-semibold">
-          <Logo className="size-7" /> ShipBeta
-        </p>
-        <h1 className="version text-3xl text-balance">{title}</h1>
-        <p className="mt-2 text-pretty text-muted-foreground">{intro}</p>
+    <div className="grid min-h-svh lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+      <main className="mx-auto grid w-full max-w-md content-center gap-8 px-5 py-12">
+        <div>
+          <p className="version mb-8 flex items-center gap-2.5 text-2xl">
+            <Logo className="size-9" /> ShipBeta
+          </p>
+          <h1 className="headline text-5xl text-balance">{title}</h1>
+          <p className="mt-3 text-pretty text-muted-foreground">{intro}</p>
+        </div>
+        {children}
+      </main>
+      <div className="hidden place-items-center overflow-hidden bg-brand lg:grid">
+        <img src="/depot.svg" alt="" className="w-[118%] max-w-none" />
       </div>
-      {children}
-    </main>
+    </div>
   )
 }
 
@@ -146,7 +151,7 @@ export function Setup() {
           autoFocus
           hint={
             <>
-              The value of <code className="font-medium break-all text-foreground">SHIPBETA_ADMIN_TOKEN</code> in your server's settings. It proves the server is yours.
+              The setup script printed it at the end. It's also <code className="font-medium break-all text-foreground">SHIPBETA_ADMIN_TOKEN</code> in the <code className="font-medium text-foreground">.env</code> file on your server.
             </>
           }
         />

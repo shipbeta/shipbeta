@@ -6,35 +6,43 @@
 <meta name="color-scheme" content="light dark">
 <title>{{if .Found}}Install {{.Name}}{{else if .Locked}}Password needed{{else if .SignIn}}For invited testers{{else if or .Register .Registered}}Register your device{{else if .Unsubscribe}}Email settings{{else if .Sent}}Check your email{{else}}Link not available{{end}}</title>
 {{if .Found}}<meta property="og:title" content="Install {{.Name}} {{.Version}}">{{end}}
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
 <style>
-:root{--bg:#fff;--fg:#18181b;--dim:#5f5f68;--line:#e4e4e7;--btn:#18181b;--btnfg:#fff;--note:#fef3c7;--notefg:#713f12}
-@media(prefers-color-scheme:dark){:root{--bg:#111113;--fg:#f4f4f5;--dim:#a1a1aa;--line:#2c2c31;--btn:#f4f4f5;--btnfg:#18181b;--note:#3a2a08;--notefg:#fde68a}}
+@font-face{font-family:Archivo;src:url(/assets/archivo-v1.woff2) format("woff2");font-weight:100 900;font-stretch:62% 125%;font-display:swap}
+:root{--box:#d8a768;--tape:rgb(255 246 228/.34);--on-box:#1b1510;--bg:#fff;--fg:#1b1510;--dim:#5d5046;--frame:#1b1510;--btn:#ff5a1f;--note:#ffe9a8;--notefg:#4a3200;--good:#0a6b42}
+@media(prefers-color-scheme:dark){:root{--box:#2f2114;--tape:rgb(255 246 228/.08);--on-box:#e9d5ba;--bg:#1d1610;--fg:#fbeedd;--dim:#cbb8a0;--frame:#8a7259;--btn:#ff7a40;--note:#453208;--notefg:#ffe39a;--good:#7fe0b0}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
-main{max-width:26rem;margin:0 auto;padding:3rem 1.25rem}
-.app{display:flex;gap:1rem;align-items:center}
-.icon{width:72px;height:72px;border-radius:16px;flex:none}
-h1{font-size:1.4rem;line-height:1.25;margin:0;overflow-wrap:anywhere}
+/* A shipping label on a taped box. */
+body{margin:0;min-height:100vh;color:var(--fg);font:17px/1.5 Archivo,system-ui,sans-serif;-webkit-text-size-adjust:100%;
+background:linear-gradient(90deg,transparent calc(50% - 3rem),var(--tape) 0 calc(50% + 3rem),transparent 0) var(--box)}
+main{max-width:28rem;margin:0 auto;padding:1rem .75rem 2.5rem}
+.label{background:var(--bg);border:3px solid var(--frame);padding:1.4rem 1.15rem}
+.app{display:flex;gap:1rem;align-items:center;margin:-1.4rem -1.15rem 0;padding:1.15rem;border-bottom:3px solid var(--frame)}
+.icon{width:76px;height:76px;border-radius:17px;flex:none}
+h1{font-size:2.1rem;font-weight:850;font-stretch:78%;letter-spacing:-.015em;line-height:1.02;margin:0 0 .35rem;overflow-wrap:anywhere;text-wrap:balance}
 p{margin:.25rem 0}.dim{color:var(--dim)}
-.btn{display:block;text-align:center;background:var(--btn);color:var(--btnfg);padding:.9rem;border-radius:12px;font-weight:600;text-decoration:none;margin:1.5rem 0 1rem}
-.btn:focus-visible{outline:3px solid #3b82f6;outline-offset:2px}
-.note{background:var(--note);color:var(--notefg);padding:.8rem 1rem;border-radius:12px;margin:1.5rem 0 1rem}
-section{border-top:1px solid var(--line);margin-top:1.5rem;padding-top:1.25rem}
-h2{font-size:1rem;margin:0 0 .5rem}ol{margin:0;padding-left:1.25rem}
+.btn{display:block;text-align:center;background:var(--btn);color:#1b1510;padding:.95rem;font-size:1.25rem;font-weight:800;text-decoration:none;margin:1.25rem 0 .9rem}
+.btn:active{background:#ffd34d}
+.btn:focus-visible,.copy:focus-visible,a:focus-visible{outline:3px solid var(--fg);outline-offset:3px}
+.note{background:var(--note);color:var(--notefg);padding:.85rem 1rem;margin:1.25rem 0 .9rem}
+section{border-top:3px solid var(--frame);margin:1.25rem -1.15rem 0;padding:1.1rem 1.15rem 0}
+h2{font-size:1.2rem;font-weight:800;font-stretch:86%;margin:0 0 .4rem}ol{margin:0;padding-left:1.25rem}li+li{margin-top:.35rem}
 a{color:inherit;text-underline-offset:3px}
-.ready{font-weight:600;color:#15803d}@media(prefers-color-scheme:dark){.ready{color:#86efac}}
-.copy{font:inherit;font-weight:600;color:inherit;background:none;border:1px solid currentColor;border-radius:8px;padding:.45rem .8rem;margin-top:.5rem}
-footer{font-size:.875rem;margin-top:3rem}
+.ready{font-weight:750;color:var(--good)}
+.copy{font:inherit;font-weight:700;color:inherit;background:none;border:2px solid currentColor;padding:.45rem .8rem;margin-top:.5rem}
+footer{font-size:.95rem;margin-top:1rem;text-align:center;color:var(--on-box)}
+footer img{width:1.4rem;height:1.4rem;vertical-align:-.3rem;margin-right:.35rem}
 .notes{white-space:pre-wrap;overflow-wrap:anywhere}
-label{display:block;font-weight:600;margin:1.5rem 0 .4rem}
-input{font:inherit;width:100%;padding:.8rem;border:1px solid var(--dim);border-radius:12px;background:var(--bg);color:var(--fg)}
-button.btn{font:inherit;font-weight:600;width:100%;border:0;cursor:pointer;margin-top:.75rem}
-.error{color:#b91c1c;margin-top:.5rem}@media(prefers-color-scheme:dark){.error{color:#fca5a5}}
-.qr{display:none;text-align:center}.qr img{width:180px;background:#fff;padding:10px;border-radius:12px}
-@media(hover:hover) and (min-width:700px){.qr{display:block}}
+label{display:block;font-weight:700;margin:1.25rem 0 .4rem}
+input{font:inherit;width:100%;padding:.8rem;border:2px solid var(--frame);border-radius:0;background:var(--bg);color:var(--fg)}
+input:focus-visible{outline:3px solid var(--btn);outline-offset:0}
+button.btn{font-family:inherit;width:100%;border:0;border-radius:0;cursor:pointer;margin-top:.75rem}
+.error{color:#a32608;font-weight:600;margin-top:.5rem}@media(prefers-color-scheme:dark){.error{color:#ffad9e}}
+.qr{display:none;text-align:center}.qr img{width:180px;background:#fff;padding:10px}
+@media(hover:hover) and (min-width:700px){.qr{display:block}main{padding-top:3rem}.btn:hover{background:#ffd34d}}
 </style>
 </head>
-<body><main>
+<body><main><div class="label">
 {{if .Locked}}
 <h1>This link needs a password</h1>
 <p class="dim">Ask the person who sent it if you don't have it.</p>
@@ -99,7 +107,8 @@ button.btn{font:inherit;font-weight:600;width:100%;border:0;cursor:pointer;margi
 {{else}}<ol><li>Open this page on your Android phone and tap Download APK. Your browser may warn that the file might be harmful. That appears for apps from outside the Play Store, so continue only if you trust the person who sent this link.</li><li>Open the downloaded file. If Android asks, allow your browser to install apps.</li><li>Tap Install. If Play Protect suggests a scan, you can scan the app, or open More details to install without scanning.</li></ol>{{end}}
 </section>{{end}}
 {{end}}
-<footer class="dim">Shared with <a href="{{.SourceURL}}" rel="noreferrer">ShipBeta</a>, open-source software</footer>
+</div>
+<footer><img src="/logo.svg" alt="">Shared with <a href="{{.SourceURL}}" rel="noreferrer">ShipBeta</a>, open-source software</footer>
 </main>
 <script nonce="{{.Nonce}}">
 // The link in an email carries its secret after "#", which browsers don't send.

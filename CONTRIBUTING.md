@@ -17,6 +17,8 @@ To work on the dashboard with live reload, run the server on port 8090 and `npm 
 
 After changing SQL in `internal/store` or the API in `internal/api`, run `make generate` and commit the result.
 
+For the website, run `npm install` and `npm run dev` in `site/`. The drawings are code in `site/src/data`. After changing them, run `npm run art` there, because the dashboard uses some too.
+
 ## Find your way around
 
 | Folder | |
@@ -28,6 +30,7 @@ After changing SQL in `internal/store` or the API in `internal/api`, run `make g
 | `internal/builds`, `internal/notify` | Background jobs: processing builds and sending email |
 | `internal/store` | SQL queries and migrations |
 | `web` | The dashboard |
+| `site`, `docs` | The website, and the guides it shows |
 
 ## Rules that keep it safe
 

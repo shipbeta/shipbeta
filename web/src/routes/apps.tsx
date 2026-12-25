@@ -4,7 +4,7 @@ import { XIcon } from "lucide-react"
 import { useEffect, useRef } from "react"
 import { toast } from "sonner"
 import { AppIcon } from "@/components/app-icon"
-import { StatusFlag } from "@/components/flags"
+import { StatusParcel } from "@/components/brand"
 import { Button } from "@/components/ui/button"
 import { UploadButton } from "@/components/uploads"
 import { appsQuery, canEdit, client, queryClient, send, sessionQuery, unfinishedQuery, type App, type Build } from "@/lib/api"
@@ -22,7 +22,7 @@ export function AppsPage() {
   return (
     <>
       {needsHttps && (
-        <p className="mb-6 rounded-lg border border-flag-yellow bg-card p-3.5 text-sm">
+        <p className="mb-6 rounded-lg border border-notice bg-card p-3.5 text-sm">
           iPhones can't install your apps yet, because this server's address isn't HTTPS. Set <code className="font-medium">SHIPBETA_PUBLIC_URL</code> to an https:// address.
         </p>
       )}
@@ -31,10 +31,10 @@ export function AppsPage() {
       ) : (
         <>
           <div className="mb-5 flex items-center justify-between gap-4">
-            <h1 className="version text-2xl">Apps</h1>
+            <h1 className="headline text-4xl">Apps</h1>
             {editable && <UploadButton />}
           </div>
-          <ul className="divide-y overflow-hidden rounded-lg border bg-card">
+          <ul className="divide-y frame">
             {apps.data.map((app) => (
               <AppRow key={app.id} app={app} />
             ))}
@@ -48,14 +48,17 @@ export function AppsPage() {
 
 function Empty({ editable }: { editable: boolean }) {
   return (
-    <div className="grid justify-items-start gap-5 rounded-lg border-2 border-dashed border-input/50 px-6 py-14 sm:px-12 sm:py-20">
-      <h1 className="version max-w-xl text-3xl text-balance sm:text-5xl">{editable ? "Drop an IPA or APK anywhere on this page" : "No apps yet"}</h1>
-      <p className="max-w-prose text-pretty text-muted-foreground">
-        {editable
-          ? "ShipBeta reads the name, version and icon, then gives you a link. Your testers open it on their phone and install."
-          : "Apps appear here once someone on your team uploads a build."}
-      </p>
-      {editable && <UploadButton className="h-10 px-4">Choose a file</UploadButton>}
+    <div className="grid items-center gap-x-10 gap-y-6 border-3 border-dashed border-input/60 px-6 py-10 sm:px-12 sm:py-14 md:grid-cols-[minmax(0,1fr)_20rem]">
+      <div className="grid justify-items-start gap-5">
+        <h1 className="headline max-w-xl text-5xl text-balance sm:text-6xl">{editable ? "Drop an IPA or APK anywhere on this page" : "No apps yet"}</h1>
+        <p className="max-w-prose text-pretty text-muted-foreground">
+          {editable
+            ? "ShipBeta reads the name, version and icon, then gives you a link. Your testers open it on their phone and install."
+            : "Apps appear here once someone on your team uploads a build."}
+        </p>
+        {editable && <UploadButton className="h-11 px-5 text-base">Choose a file</UploadButton>}
+      </div>
+      <img src="/box.svg" alt="" className="w-full max-w-80 justify-self-center max-md:order-first max-md:max-w-60" />
     </div>
   )
 }
@@ -66,7 +69,7 @@ function AppRow({ app }: { app: App }) {
     <li className="relative flex items-center gap-4 p-4 hover:bg-accent/50 has-[a:focus-visible]:bg-accent">
       <AppIcon build={latest} name={app.name} />
       <div className="min-w-0 flex-1">
-        <h2 className="truncate font-semibold">
+        <h2 className="truncate text-lg font-bold">
           <Link to="/apps/$appId" params={{ appId: app.id }} search={{}} className="outline-none after:absolute after:inset-0">
             {app.name}
           </Link>
@@ -80,7 +83,7 @@ function AppRow({ app }: { app: App }) {
       <div className="w-28 shrink-0 text-right">
         {latest ? (
           <>
-            <p className="version truncate text-xl">{latest.version}</p>
+            <p className="version truncate text-2xl">{latest.version}</p>
             <p className="text-sm text-muted-foreground" title={fullDate(latest.createdAt)}>
               {ago(latest.createdAt)}
             </p>
@@ -113,11 +116,11 @@ function Unfinished({ editable }: { editable: boolean }) {
   }
   return (
     <section className="mt-10">
-      <h2 className="mb-3 font-semibold">Not ready</h2>
-      <ul className="divide-y rounded-lg border bg-card">
+      <h2 className="version mb-3 text-xl">Not ready</h2>
+      <ul className="divide-y frame">
         {data.map((b) => (
           <li key={b.id} className="flex items-start gap-3 p-4 text-sm">
-            <StatusFlag status={b.status} className="mt-0.5" />
+            <StatusParcel status={b.status} className="mt-0.5" />
             <div className="min-w-0 flex-1">
               <p className="truncate font-medium">{b.fileName}</p>
               <p className="text-muted-foreground">{b.status === "failed" ? b.error : "Reading the app's details"}</p>

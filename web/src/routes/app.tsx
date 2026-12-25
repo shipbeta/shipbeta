@@ -5,7 +5,7 @@ import { useId, useState, type FormEvent } from "react"
 import { AppIcon } from "@/components/app-icon"
 import { Confirm } from "@/components/confirm"
 import { CopyButton } from "@/components/copy-button"
-import { StatusFlag } from "@/components/flags"
+import { StatusParcel } from "@/components/brand"
 import { FormError } from "@/components/form"
 import { LinkShare, ShareDialog } from "@/components/share-dialog"
 import { Button } from "@/components/ui/button"
@@ -39,7 +39,7 @@ export function AppPage() {
   if (!app.data || !builds.data)
     return (
       <div className="grid justify-items-start gap-4">
-        <h1 className="version text-2xl">This app didn't load</h1>
+        <h1 className="headline text-4xl">This app didn't load</h1>
         <p role="alert" className="text-muted-foreground">
           {(app.error ?? builds.error)?.message}
         </p>
@@ -64,7 +64,7 @@ export function AppPage() {
       <header className="mb-9 flex flex-wrap items-center gap-x-5 gap-y-4">
         <AppIcon build={latest} name={app.data.name} className="size-18" />
         <div className="min-w-0 flex-1 basis-56">
-          <h1 className="version text-3xl text-balance">{app.data.name}</h1>
+          <h1 className="headline text-5xl text-balance">{app.data.name}</h1>
           <p className="text-muted-foreground [overflow-wrap:anywhere]">
             {app.data.platform === "ios" ? "iPhone and iPad" : "Android"}, {app.data.bundleId}
           </p>
@@ -91,11 +91,11 @@ export function AppPage() {
 
       <div className="grid items-start gap-x-10 gap-y-10 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <section>
-          <h2 className="mb-3 font-semibold">Builds</h2>
+          <h2 className="version mb-3 text-xl">Builds</h2>
           {all.length === 0 ? (
             <p className="text-muted-foreground">No builds left. Upload one to share this app again.</p>
           ) : (
-            <ul className="divide-y rounded-lg border bg-card">
+            <ul className="divide-y frame">
               {all.map((b) => (
                 <BuildRow key={b.id} build={b} editable={editable} onOpen={(kind) => setOpen({ kind, build: b })} />
               ))}
@@ -191,14 +191,14 @@ function BuildRow({ build, editable, onOpen }: { build: Build; editable: boolean
       </div>
       {problem && (
         <p className="mt-3 flex items-start gap-2 text-sm">
-          <StatusFlag status="failed" className="mt-0.5" />
+          <StatusParcel status="failed" className="mt-0.5" />
           {problem}
         </p>
       )}
       {!problem && missing > 0 && (
         <p className="mt-3 text-sm">
           {plural(missing, "registered device")} can't install this build.{" "}
-          <RouterLink to="/devices" className="text-primary underline underline-offset-4">
+          <RouterLink to="/devices" className="font-medium underline decoration-primary decoration-2 underline-offset-4">
             See devices
           </RouterLink>
         </p>
@@ -299,7 +299,7 @@ function Links({ app, builds, editable }: { app: App; builds: Build[]; editable:
 
   return (
     <section>
-      <h2 className="mb-1 font-semibold">Links</h2>
+      <h2 className="version mb-1 text-xl">Links</h2>
       {error && <p role="alert">{error.message}</p>}
       {!error && active.length === 0 && <p className="mt-2 text-sm text-muted-foreground">{editable ? "No active links. Share a build to create one." : "No active links."}</p>}
       <ul className="divide-y">{active.map(row)}</ul>

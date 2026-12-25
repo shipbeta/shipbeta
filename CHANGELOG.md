@@ -4,6 +4,7 @@
 
 The first release.
 
+- Setup with one script, including HTTPS
 - Upload IPA and APK files from the dashboard, the command line, CI or with `curl`
 - Share links and QR codes with a password, an end date or a limit on installs
 - Install pages for iPhone and Android that explain when a build can't be installed

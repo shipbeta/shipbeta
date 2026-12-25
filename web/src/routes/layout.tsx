@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 import { Link, Outlet, useLocation } from "@tanstack/react-router"
 import { ChevronDownIcon } from "lucide-react"
 import { toast } from "sonner"
-import { Logo } from "@/components/flags"
+import { Logo } from "@/components/brand"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { UploadProvider } from "@/components/uploads"
@@ -17,7 +17,7 @@ export function Layout() {
   if (session.error && !session.data)
     return (
       <main className="mx-auto grid min-h-svh max-w-md content-center gap-4 px-5">
-        <h1 className="version text-2xl">ShipBeta didn't load</h1>
+        <h1 className="headline text-4xl">ShipBeta didn't load</h1>
         <p className="text-muted-foreground">{session.error.message}</p>
         <Button className="justify-self-start" onClick={() => session.refetch()}>
           Try again
@@ -44,15 +44,15 @@ export function Layout() {
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-primary-foreground">
         Skip to content
       </a>
-      <header className="border-b bg-card">
+      <header className="bg-brand text-white">
         <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-4 px-5">
-          <Link to="/" className="flex min-w-0 items-center gap-2.5 rounded-md font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+          <Link to="/" className="flex min-w-0 items-center gap-2.5 rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-white/70">
             <Logo className="shrink-0" />
-            <span className="truncate">{organization}</span>
+            <span className="version truncate text-xl">{organization}</span>
           </Link>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" className="min-w-0">
+              <Button variant="ghost" className="min-w-0 hover:bg-white/15 hover:text-white focus-visible:ring-white/70 aria-expanded:bg-white/15 aria-expanded:text-white dark:hover:bg-white/15">
                 <span className="truncate">{user.name}</span>
                 <ChevronDownIcon />
               </Button>
@@ -84,7 +84,7 @@ export function Layout() {
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-        <nav aria-label="Main" className="mx-auto flex max-w-5xl gap-5 overflow-x-auto px-5 text-sm">
+        <nav aria-label="Main" className="mx-auto flex max-w-5xl gap-6 overflow-x-auto px-5">
           {[
             { to: "/", label: "Apps", show: true, exact: false },
             { to: "/testers", label: "Testers", show: canEdit(session.data), exact: true },
@@ -99,7 +99,7 @@ export function Layout() {
                   key={l.to}
                   to={l.to}
                   aria-current={here ? "page" : undefined}
-                  className="-mb-px border-b-2 border-transparent py-2.5 font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:bg-accent aria-[current=page]:border-flag-red aria-[current=page]:text-foreground"
+                  className="border-b-4 border-transparent py-2.5 font-semibold text-white/75 outline-none hover:text-white focus-visible:bg-white/15 aria-[current=page]:border-primary aria-[current=page]:text-white"
                 >
                   {l.label}
                 </Link>

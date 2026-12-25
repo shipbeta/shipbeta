@@ -22,7 +22,7 @@ export function AccountPage() {
   }
   return (
     <div className="max-w-md">
-      <h1 className="version text-2xl">Account</h1>
+      <h1 className="headline text-4xl">Account</h1>
       <p className="mt-1 text-muted-foreground">
         {session?.user?.name}, {session?.user?.email}
       </p>
