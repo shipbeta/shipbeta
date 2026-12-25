@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"io"
+	"log/slog"
 	"testing"
 )
 
@@ -30,4 +31,14 @@ func unzip(t *testing.T, file []byte, name string) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+func (e *env) restart() {
+	e.Helper()
+	e.app.Close()
+	app, err := New(e.Context(), e.cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		e.Fatal(err)
+	}
+	e.app = app
 }

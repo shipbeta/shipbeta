@@ -5,17 +5,29 @@ export SHIPBETA_TEST_DATABASE_URL ?= postgres://postgres:test@127.0.0.1:15432/sh
 S3_ENV := SHIPBETA_TEST_S3_ENDPOINT=http://127.0.0.1:18333 SHIPBETA_TEST_S3_BUCKET=shipbeta SHIPBETA_TEST_S3_REGION=us-east-1 \
           SHIPBETA_TEST_S3_ACCESS_KEY=testkey SHIPBETA_TEST_S3_SECRET_KEY=testsecret
 
-.PHONY: build generate lint test test-local test-s3 test-r2 fuzz services services-stop
-build:
+.PHONY: build web generate lint test test-local test-s3 test-r2 test-web e2e fuzz services services-stop
+build: web
 	go build -o bin/shipbeta ./cmd/server
-generate:
-	docker run --rm -v "$(CURDIR)":/src -w /src sqlc/sqlc:1.31.1 generate
+web: web/node_modules
+	cd web && npm run --silent build
+web/node_modules: web/package-lock.json
+	cd web && npm ci --no-fund --no-audit
+	@touch web/node_modules
+generate: web/node_modules
+	go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 generate
+	go run ./cmd/server openapi > web/openapi.json
+	cd web && npm run --silent generate
 lint:
 	@test -z "$$(gofmt -l cmd internal)" || { gofmt -l cmd internal; exit 1; }
 	go vet ./...
+test-web: web/node_modules
+	cd web && npm run --silent lint && npm run --silent test
+# Browser tests. The first time, run: cd web && npx playwright install chromium
+e2e: web services
+	cd web && npm run --silent e2e
 
 # Use "make -j test" to run both suites at once.
-test: test-local test-s3
+test: test-local test-s3 test-web
 test-local: services
 	go test -race ./...
 test-s3: services

@@ -3,6 +3,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"time"
@@ -16,12 +17,14 @@ import (
 	"github.com/shipbeta/shipbeta/internal/install"
 	"github.com/shipbeta/shipbeta/internal/storage"
 	"github.com/shipbeta/shipbeta/internal/store"
+	"github.com/shipbeta/shipbeta/web"
 )
 
 type Server struct {
 	http.Handler
 	store  *store.Store
 	builds *builds.Service
+	files  storage.Storage
 }
 
 func New(ctx context.Context, cfg config.Config, log *slog.Logger) (*Server, error) {
@@ -48,15 +51,18 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (*Server, err
 		st.Close()
 		return nil, err
 	}
-	bs := builds.New(st, files, cfg.TempDir, cfg.MaxUploadBytes, log)
-	if err := bs.Resume(ctx); err != nil {
-		bs.Close()
+	bs, err := builds.New(st, files, cfg.TempDir, cfg.MaxUploadBytes, log)
+	if err == nil {
+		err = bs.Start(context.WithoutCancel(ctx)) // Close stops it, once requests have finished
+	}
+	if err != nil {
 		st.Close()
 		return nil, err
 	}
-	pages := install.New(st, files, cfg.PublicURL, cfg.SecretKey, log)
+	pages := install.New(st, files, cfg.PublicURL, cfg.SecretKey, cfg.ClientIPHeader, log)
 	pages.Routes(r)
-	(&api.API{Store: st, Builds: bs, Install: pages, OrgID: org.ID, AdminToken: cfg.AdminToken, Log: log}).Routes(r)
+	(&api.API{Store: st, Builds: bs, Install: pages, Files: files, Config: cfg, DefaultOrg: org.ID, Log: log}).Routes(r)
+	r.NotFound(dashboard(web.Dist(), cfg.UploadOrigin()))
 
 	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
@@ -67,10 +73,20 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (*Server, err
 		}
 		w.Write([]byte("ok\n"))
 	})
-	return &Server{Handler: r, store: st, builds: bs}, nil
+	// Stops other websites from using a signed-in person's browser to change things.
+	return &Server{Handler: http.NewCrossOriginProtection().Handler(r), store: st, builds: bs, files: files}, nil
 }
 
 func (s *Server) Close() {
 	s.builds.Close()
 	s.store.Close()
+}
+
+// OpenAPI returns the API description without starting anything.
+func OpenAPI() []byte {
+	doc, err := json.MarshalIndent((&api.API{Config: config.Config{PublicURL: "https://localhost"}}).Routes(chi.NewRouter()).OpenAPI(), "", "  ")
+	if err != nil {
+		panic(err)
+	}
+	return append(doc, '\n')
 }

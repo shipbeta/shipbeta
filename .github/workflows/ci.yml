@@ -8,12 +8,29 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      matrix: { task: [lint, test-local, test-s3, fuzz] }
+      matrix: { task: [lint, test-local, test-s3, test-web, e2e, fuzz] }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm, cache-dependency-path: web/package-lock.json }
+      - if: matrix.task == 'e2e'
+        run: cd web && npm ci --no-fund --no-audit && npx playwright install --with-deps --only-shell chromium
       - run: make ${{ matrix.task }}
+      - if: failure() && matrix.task == 'e2e'
+        uses: actions/upload-artifact@v4
+        with: { name: browser-test-traces, path: web/test-results, retention-days: 7 }
+  generated:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm, cache-dependency-path: web/package-lock.json }
+      - name: Generated code is up to date
+        run: make generate && git diff --exit-code
   image:
     runs-on: ubuntu-latest
     steps:

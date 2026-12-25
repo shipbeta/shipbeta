@@ -2,7 +2,11 @@
 
 Self-hosted distribution for iOS and Android test builds. Upload an IPA or APK, share a link, and testers install it without the App Store or Play Store.
 
-**Status: early development.** Uploading, metadata, install links and QR codes work through the API. Accounts, a dashboard, a CLI and tester management come next.
+- **Upload** by dropping a file on the dashboard, or with one `curl` command.
+- **Share** a link or QR code, with an optional password, end date and install limit.
+- **Install** from a page that explains each step, and says so when a build can't be installed.
+
+**Status: early development.** Inviting teammates, a CLI and tester management come next.
 
 ## Run it
 
@@ -12,12 +16,14 @@ cp .env.example .env    # then fill in the secrets
 docker compose up -d
 ```
 
+Open http://localhost:8090 and create the owner account. The setup code is your `SHIPBETA_ADMIN_TOKEN`.
+
 iPhones only install over HTTPS. If you have a domain, `compose.caddy.yml` sets that up for you.
 
-## Share a build
+## Use it from a script
 
 ```sh
-# 1. Upload. Processing takes a few seconds.
+# 1. Upload. Processing takes a few seconds. TOKEN is your SHIPBETA_ADMIN_TOKEN.
 curl -T app.apk -H "Authorization: Bearer $TOKEN" "$URL/api/v1/builds?fileName=app.apk"
 
 # 2. Create a link with the "id" from step 1. Add "latest": true to always serve the newest build.
@@ -25,7 +31,7 @@ curl -X POST "$URL/api/v1/links" -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" -d '{"buildId": "BUILD_ID"}'
 ```
 
-API docs are at `/api/docs` on your server.
+The API reference is at `/api/docs` on your server.
 
 ## What can be installed
 
@@ -39,24 +45,42 @@ API docs are at `/api/docs` on your server.
 
 ## Storage
 
-Local disk by default, or any S3-compatible service, including Cloudflare R2. Browser uploads straight to a bucket need a CORS rule on it that allows `PUT` from your address and exposes the `ETag` header.
+Files stay on local disk by default. Any S3-compatible service works too, including Cloudflare R2. Browsers upload straight to the bucket, so give it this CORS rule, with your own address:
+
+```json
+[{
+  "AllowedOrigins": ["https://builds.example.com"],
+  "AllowedMethods": ["PUT"],
+  "AllowedHeaders": ["content-type"],
+  "ExposeHeaders": ["ETag"],
+  "MaxAgeSeconds": 3600
+}]
+```
+
+## How link rules work
+
+- An install counts when someone starts it. Retrying the same install isn't counted again.
+- Turning off a link or changing its password also stops install pages that are already open. A download that was started in the last 15 minutes can still finish.
+- Build files and links are private, but anyone you give a link to can pass it on. Add a password or a limit if that matters.
 
 ## Develop
 
-Needs Go 1.27 and Docker.
+Needs Go 1.27, Node 24 and Docker.
 
 ```sh
-make -j test         # all tests, on local and S3-compatible storage
+make -j test         # server tests on local and S3-compatible storage, and web tests
+make e2e             # browser tests
 make lint
-make generate        # after changing SQL
+make generate        # after changing SQL or the API
 make services-stop   # remove the test containers
 ```
 
+For live reload, run the server on port 8090 and `npm run dev` in `web/`.
+
 ## Known limits
 
-- One admin token controls everything until accounts are added.
 - Files are parsed inside the server process. A deliberately crafted file could use a lot of memory, so only give upload access to people you trust.
-- Abandoned uploads aren't cleaned up yet.
+- There's no email yet, so a forgotten password can't be reset from the sign-in page.
 
 ## License
 

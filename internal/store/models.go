@@ -39,6 +39,7 @@ type Build struct {
 	ProfileExpiresAt *time.Time
 	Notes            string
 	CreatedAt        time.Time
+	CreatedBy        *uuid.UUID
 }
 
 type BuildDevice struct {
@@ -47,21 +48,49 @@ type BuildDevice struct {
 	DeviceID string
 }
 
+type InstallEvent struct {
+	ID        uuid.UUID
+	OrgID     uuid.UUID
+	LinkID    uuid.UUID
+	BuildID   uuid.UUID
+	CreatedAt time.Time
+}
+
+type Membership struct {
+	OrgID     uuid.UUID
+	UserID    uuid.UUID
+	Role      string
+	CreatedAt time.Time
+}
+
 type Organization struct {
 	ID        uuid.UUID
 	Name      string
 	CreatedAt time.Time
 }
 
-type ShareLink struct {
-	ID        uuid.UUID
+type Session struct {
+	TokenHash []byte
+	UserID    uuid.UUID
 	OrgID     uuid.UUID
-	Slug      string
-	AppID     uuid.UUID
-	BuildID   *uuid.UUID
-	ExpiresAt *time.Time
-	RevokedAt *time.Time
 	CreatedAt time.Time
+	ExpiresAt time.Time
+}
+
+type ShareLink struct {
+	ID           uuid.UUID
+	OrgID        uuid.UUID
+	Slug         string
+	AppID        uuid.UUID
+	BuildID      *uuid.UUID
+	ExpiresAt    *time.Time
+	RevokedAt    *time.Time
+	CreatedAt    time.Time
+	Name         string
+	PasswordHash string
+	InstallLimit *int32
+	InstallCount int32
+	CreatedBy    *uuid.UUID
 }
 
 type Upload struct {
@@ -76,4 +105,13 @@ type Upload struct {
 	StorageUploadID string
 	ExpiresAt       time.Time
 	CreatedAt       time.Time
+	CreatedBy       *uuid.UUID
+}
+
+type User struct {
+	ID           uuid.UUID
+	Email        string
+	Name         string
+	PasswordHash string
+	CreatedAt    time.Time
 }

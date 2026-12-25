@@ -6,6 +6,7 @@ services:
     ports: !reset []
     environment:
       SHIPBETA_PUBLIC_URL: https://${SHIPBETA_DOMAIN:?set it in .env}
+      SHIPBETA_CLIENT_IP_HEADER: X-Forwarded-For
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
