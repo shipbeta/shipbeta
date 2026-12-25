@@ -5,9 +5,22 @@ export SHIPBETA_TEST_DATABASE_URL ?= postgres://postgres:test@127.0.0.1:15432/sh
 S3_ENV := SHIPBETA_TEST_S3_ENDPOINT=http://127.0.0.1:18333 SHIPBETA_TEST_S3_BUCKET=shipbeta SHIPBETA_TEST_S3_REGION=us-east-1 \
           SHIPBETA_TEST_S3_ACCESS_KEY=testkey SHIPBETA_TEST_S3_SECRET_KEY=testsecret
 
-.PHONY: build web generate lint test test-local test-s3 test-r2 test-web e2e fuzz services services-stop
+.PHONY: build release test-action web generate lint test test-local test-s3 test-r2 test-web e2e fuzz services services-stop
 build: web
-	go build -o bin/shipbeta ./cmd/server
+	go build -o bin/shipbeta-server ./cmd/server
+	go build -o bin/shipbeta ./cmd/shipbeta
+
+# Builds the command-line tool for every platform into release/.
+TARGETS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64
+release:
+	@test -n "$(VERSION)" || { echo "Usage: make release VERSION=v1.2.3"; exit 1; }
+	@mkdir -p release
+	@set -e; for t in $(TARGETS); do os=$${t%/*}; arch=$${t#*/}; bin=shipbeta; [ $$os = windows ] && bin=shipbeta.exe; \
+	  tmp=$$(mktemp -d); cp LICENSE $$tmp/; \
+	  CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath \
+	    -ldflags "-s -w -X github.com/shipbeta/shipbeta/internal/cli.Version=$(VERSION)" -o $$tmp/$$bin ./cmd/shipbeta; \
+	  tar -czf release/shipbeta_$${os}_$$arch.tar.gz -C $$tmp $$bin LICENSE; echo "built $$t"; done
+	@cd release && { sha256sum *.tar.gz 2>/dev/null || shasum -a 256 *.tar.gz; } > checksums.txt
 web: web/node_modules
 	cd web && npm run --silent build
 web/node_modules: web/package-lock.json

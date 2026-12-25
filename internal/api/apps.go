@@ -13,6 +13,7 @@ import (
 
 	"github.com/shipbeta/shipbeta/internal/auth"
 	"github.com/shipbeta/shipbeta/internal/install"
+	"github.com/shipbeta/shipbeta/internal/parser"
 	"github.com/shipbeta/shipbeta/internal/storage"
 	"github.com/shipbeta/shipbeta/internal/store"
 )
@@ -31,17 +32,61 @@ type Build struct {
 	MinOS            string     `json:"minOs,omitempty" doc:"iOS version or Android API level"`
 	Signing          string     `json:"signing,omitempty" enum:"ad_hoc,development,enterprise,app_store,none" doc:"iOS only"`
 	ProfileExpiresAt *time.Time `json:"profileExpiresAt,omitempty" doc:"iOS only"`
+	InstallProblem   string     `json:"installProblem,omitempty" doc:"Why phones will refuse this build, if that is already known"`
 	HasIcon          bool       `json:"hasIcon"`
 	Notes            string     `json:"notes,omitempty"`
 	InstallCount     int64      `json:"installCount" doc:"Installs started from share links"`
 	CreatedAt        time.Time  `json:"createdAt"`
 }
 
+// installProblem explains to developers what they need to change.
+func installProblem(b store.Build, now time.Time) string {
+	switch {
+	case b.Signing == string(parser.SigningAppStore):
+		return "Signed for the App Store, so it can't be installed from a link. Export it as Ad Hoc or Release Testing."
+	case b.Signing == string(parser.SigningNone):
+		return "Not signed, so iPhones won't install it."
+	case b.ProfileExpiresAt != nil && b.ProfileExpiresAt.Before(now):
+		return "Its provisioning profile has expired. Export the app again."
+	}
+	return ""
+}
+
 func toBuild(b store.Build) Build {
 	return Build{ID: b.ID, AppID: b.AppID, Status: b.Status, Error: b.Error, FileName: b.FileName,
 		SizeBytes: b.SizeBytes, SHA256: b.Sha256, Name: b.Name, Version: b.Version, BuildNumber: b.BuildNumber,
-		MinOS: b.MinOs, Signing: b.Signing, ProfileExpiresAt: b.ProfileExpiresAt, HasIcon: b.IconKey != "",
+		MinOS: b.MinOs, Signing: b.Signing, ProfileExpiresAt: b.ProfileExpiresAt, InstallProblem: installProblem(b, time.Now()), HasIcon: b.IconKey != "",
 		Notes: b.Notes, CreatedAt: b.CreatedAt}
+}
+
+// withInstalls converts builds and fills in how often each was installed.
+func (a *API) withInstalls(ctx context.Context, rows ...store.Build) ([]Build, error) {
+	ids := make([]uuid.UUID, len(rows))
+	for i, b := range rows {
+		ids[i] = b.ID
+	}
+	counts, err := a.Store.CountInstalls(ctx, store.CountInstallsParams{OrgID: callerFrom(ctx).OrgID, BuildIds: ids})
+	if err != nil {
+		return nil, err
+	}
+	installs := make(map[uuid.UUID]int64, len(counts))
+	for _, c := range counts {
+		installs[c.BuildID] = c.Installs
+	}
+	out := make([]Build, len(rows))
+	for i, b := range rows {
+		out[i] = toBuild(b)
+		out[i].InstallCount = installs[b.ID]
+	}
+	return out, nil
+}
+
+func (a *API) oneBuild(ctx context.Context, b store.Build) (*buildOutput, error) {
+	out, err := a.withInstalls(ctx, b)
+	if err != nil {
+		return nil, a.fail("counting installs", err)
+	}
+	return &buildOutput{out[0]}, nil
 }
 
 type App struct {
@@ -79,8 +124,12 @@ func (a *API) apps(ctx context.Context) ([]App, error) {
 		return nil, err
 	}
 	byApp := make(map[uuid.UUID]Build, len(latest))
-	for _, b := range latest {
-		byApp[*b.AppID] = toBuild(b)
+	counted, err := a.withInstalls(ctx, latest...)
+	if err != nil {
+		return nil, err
+	}
+	for _, b := range counted {
+		byApp[*b.AppID] = b
 	}
 	apps := make([]App, len(rows))
 	for i, r := range rows {
@@ -161,15 +210,12 @@ func (a *API) listBuilds(ctx context.Context, in *listBuildsInput) (*listBuildsO
 		return nil, a.fail("listing builds", err)
 	}
 	out := &listBuildsOutput{}
-	out.Body.Builds = []Build{}
-	for i, r := range rows {
-		if i == pageSize {
-			out.Body.NextBefore = &rows[i-1].Build.ID
-			break
-		}
-		b := toBuild(r.Build)
-		b.InstallCount = r.InstallCount
-		out.Body.Builds = append(out.Body.Builds, b)
+	if len(rows) > pageSize {
+		rows = rows[:pageSize]
+		out.Body.NextBefore = &rows[pageSize-1].ID
+	}
+	if out.Body.Builds, err = a.withInstalls(ctx, rows...); err != nil {
+		return nil, a.fail("counting installs", err)
 	}
 	return out, nil
 }
@@ -191,7 +237,7 @@ func (a *API) getBuild(ctx context.Context, in *idInput) (*buildOutput, error) {
 	if err != nil {
 		return nil, a.fail("loading build", err)
 	}
-	return &buildOutput{toBuild(b)}, nil
+	return a.oneBuild(ctx, b)
 }
 
 type updateBuildInput struct {
@@ -206,7 +252,7 @@ func (a *API) updateBuild(ctx context.Context, in *updateBuildInput) (*buildOutp
 	if err != nil {
 		return nil, a.fail("updating build", err)
 	}
-	return &buildOutput{toBuild(b)}, nil
+	return a.oneBuild(ctx, b)
 }
 
 func (a *API) deleteBuild(ctx context.Context, in *idInput) (*struct{}, error) {

@@ -8,7 +8,9 @@ Self-hosted distribution for iOS and Android test builds. Upload an IPA or APK, 
 
 - **Work as a team** with invite links, roles, and separate API tokens for scripts.
 
-**Status: early development.** A CLI and tester management come next.
+- **Automate** uploads with a command-line tool and a GitHub Action.
+
+**Status: early development.** Tester groups, email and iPhone device ID collection come next.
 
 ## Run it
 
@@ -22,18 +24,22 @@ Open http://localhost:8090 and create the owner account. The setup code is your 
 
 iPhones only install over HTTPS. If you have a domain, `compose.caddy.yml` sets that up for you.
 
-## Use it from a script
+## Command-line tool
+
+Until the first release, build it with Go: `go build -o shipbeta ./cmd/shipbeta`.
 
 ```sh
-# 1. Upload. Processing takes a few seconds. Create TOKEN on the API tokens page.
-curl -T app.apk -H "Authorization: Bearer $TOKEN" "$URL/api/v1/builds?fileName=app.apk"
-
-# 2. Create a link with the "id" from step 1. Add "latest": true to always serve the newest build.
-curl -X POST "$URL/api/v1/links" -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" -d '{"buildId": "BUILD_ID"}'
+shipbeta login https://builds.example.com    # asks for a token from the API tokens page
+shipbeta upload app.ipa --expires 30d        # prints the install link
 ```
 
-The API reference is at `/api/docs` on your server.
+Run `shipbeta help` for everything else, such as listing builds and turning off links.
+
+## Upload from CI
+
+There's a GitHub Action, and examples for Fastlane, GitLab and plain scripts. See [docs/ci.md](docs/ci.md).
+
+The full API reference is at `/api/docs` on your server.
 
 ## Roles
 

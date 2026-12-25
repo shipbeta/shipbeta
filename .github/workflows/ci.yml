@@ -21,6 +21,50 @@ jobs:
       - if: failure() && matrix.task == 'e2e'
         uses: actions/upload-artifact@v4
         with: { name: browser-test-traces, path: web/test-results, retention-days: 7 }
+  action:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:18-alpine
+        env: { POSTGRES_PASSWORD: test }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - name: Start a server
+        env:
+          SHIPBETA_TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres?sslmode=disable
+        run: |
+          go build -o bin/e2eserver ./internal/e2eserver
+          bin/e2eserver &
+          curl -s --retry 30 --retry-delay 1 --retry-connrefused http://localhost:8099/healthz
+      - uses: ./action
+        id: share
+        with:
+          file: testdata/apk/classic-*1.apk
+          url: http://localhost:8099
+          token: e2e-setup-code-0123456789 # works on this throwaway server only
+          notes: "It's a \"test\" $(touch hacked) `touch hacked`"
+          expires: 1d
+      - name: Check the result
+        env: { LINK: "${{ steps.share.outputs.link }}", VERSION: "${{ steps.share.outputs.version }}" }
+        run: |
+          test "$VERSION" = 1.0.0
+          curl -fs "$LINK" | grep -q "touch hacked"
+          test ! -e hacked
+      - uses: ./action
+        id: unprotected
+        continue-on-error: true
+        with:
+          file: testdata/apk/classic-2.apk
+          url: http://localhost:8099
+          token: e2e-setup-code-0123456789
+          password: ${{ secrets.THIS_SECRET_DOES_NOT_EXIST }}
+      - name: A missing password secret stops the upload
+        env: { OUTCOME: "${{ steps.unprotected.outcome }}", LINK: "${{ steps.unprotected.outputs.link }}" }
+        run: test "$OUTCOME" = failure && test -z "$LINK"
   generated:
     runs-on: ubuntu-latest
     steps:

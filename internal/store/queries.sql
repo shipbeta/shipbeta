@@ -107,11 +107,14 @@ VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *;
 SELECT * FROM builds WHERE org_id = $1 AND id = $2;
 
 -- name: ListBuilds :many
-SELECT sqlc.embed(builds), (SELECT count(*) FROM install_events e WHERE e.build_id = builds.id) AS install_count
-FROM builds
+SELECT * FROM builds
 WHERE builds.org_id = @org_id AND builds.app_id = @app_id AND builds.status = 'ready'
     AND (sqlc.narg('before')::uuid IS NULL OR builds.id < sqlc.narg('before')::uuid)
 ORDER BY builds.id DESC LIMIT @max_rows;
+
+-- name: CountInstalls :many
+SELECT build_id, count(*) AS installs FROM install_events
+WHERE org_id = @org_id AND build_id = ANY(@build_ids::uuid[]) GROUP BY build_id;
 
 -- name: UnfinishedBuilds :many
 SELECT * FROM builds WHERE org_id = $1 AND status <> 'ready' ORDER BY id DESC LIMIT 20;
