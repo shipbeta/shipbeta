@@ -1,0 +1,16 @@
+# Adds automatic HTTPS, which iPhones need. Point your domain at this server,
+# set SHIPBETA_DOMAIN in .env, then:
+#   docker compose -f compose.yml -f compose.caddy.yml up -d
+services:
+  app:
+    ports: !reset []
+    environment:
+      SHIPBETA_PUBLIC_URL: https://${SHIPBETA_DOMAIN:?set it in .env}
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${SHIPBETA_DOMAIN} --to app:8090
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes: ["caddy:/data"]
+    depends_on: [app]
+volumes: { caddy: {} }
