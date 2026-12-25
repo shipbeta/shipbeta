@@ -8,7 +8,7 @@ export default defineConfig({
   workers: 1,
   use: { baseURL: "http://localhost:8099", actionTimeout: 5_000, trace: "retain-on-failure" },
   webServer: {
-    command: "go run ./internal/e2eserver",
+    command: "./bin/e2eserver",
     cwd: "..",
     url: "http://localhost:8099/healthz",
     gracefulShutdown: { signal: "SIGTERM", timeout: 12_000 },

@@ -23,7 +23,9 @@ lint:
 test-web: web/node_modules
 	cd web && npm run --silent lint && npm run --silent test
 # Browser tests. The first time, run: cd web && npx playwright install chromium
+# The server is compiled first, so a slow machine doesn't use up its time to start.
 e2e: web services
+	go build -o bin/e2eserver ./internal/e2eserver
 	cd web && npm run --silent e2e
 
 # Use "make -j test" to run both suites at once.
