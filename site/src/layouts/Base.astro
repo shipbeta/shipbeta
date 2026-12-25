@@ -3,6 +3,7 @@ import "@fontsource-variable/archivo/wdth.css"
 import "../styles.css"
 interface Props { title: string; description: string; bare?: boolean }
 const { title, description, bare } = Astro.props
+const address = new URL(Astro.url.pathname, Astro.site).href
 ---
 <!doctype html>
 <html lang="en">
@@ -14,6 +15,11 @@ const { title, description, bare } = Astro.props
     <meta name="description" content={description} />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content={address} />
+    <meta property="og:image" content={new URL("/preview.png", Astro.site).href} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="canonical" href={address} />
     <link rel="icon" href="/logo.svg" type="image/svg+xml" />
   </head>
   <body>

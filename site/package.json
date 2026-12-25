@@ -7,7 +7,8 @@
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
-    "art": "node scripts/art.ts"
+    "art": "node scripts/art.ts",
+    "deploy": "astro build && npx --yes wrangler@4 deploy"
   },
   "dependencies": {
     "@fontsource-variable/archivo": "^6.0.0",

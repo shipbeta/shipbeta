@@ -1,7 +1,7 @@
 ---
 import { barcode, qr } from "../data/codes"
 const bars = barcode("SHIPBETA 1.0.0")
-const code = qr(new URL("/try#ShipBeta", Astro.site ?? "http://localhost:4321").href)
+const code = qr(new URL("/try#ShipBeta", Astro.site).href)
 ---
 <div class="hero wrap">
   <div class="copy">
