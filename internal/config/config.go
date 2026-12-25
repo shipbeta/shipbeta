@@ -21,6 +21,7 @@ type Config struct {
 	AdminToken     string
 	MaxUploadBytes int64
 	TempDir        string
+	ClientIPHeader string // set by a trusted proxy, such as X-Forwarded-For
 
 	StorageDriver string // "local" or "s3"
 	StoragePath   string
@@ -46,14 +47,15 @@ func load(getenv func(string) string) (Config, error) {
 		return fallback
 	}
 	c := Config{
-		Addr:          get("ADDR", ":8090"),
-		PublicURL:     strings.TrimRight(get("PUBLIC_URL", "http://localhost:8090"), "/"),
-		DatabaseURL:   get("DATABASE_URL", ""),
-		SecretKey:     []byte(get("SECRET_KEY", "")),
-		AdminToken:    get("ADMIN_TOKEN", ""),
-		TempDir:       get("TEMP_DIR", os.TempDir()),
-		StorageDriver: get("STORAGE", "local"),
-		StoragePath:   get("STORAGE_PATH", "./data"),
+		Addr:           get("ADDR", ":8090"),
+		PublicURL:      strings.TrimRight(get("PUBLIC_URL", "http://localhost:8090"), "/"),
+		DatabaseURL:    get("DATABASE_URL", ""),
+		SecretKey:      []byte(get("SECRET_KEY", "")),
+		AdminToken:     get("ADMIN_TOKEN", ""),
+		TempDir:        get("TEMP_DIR", os.TempDir()),
+		ClientIPHeader: get("CLIENT_IP_HEADER", ""),
+		StorageDriver:  get("STORAGE", "local"),
+		StoragePath:    get("STORAGE_PATH", "./data"),
 		S3: S3{
 			Endpoint:     get("S3_ENDPOINT", ""),
 			Region:       get("S3_REGION", "auto"),
@@ -98,3 +100,24 @@ func load(getenv func(string) string) (Config, error) {
 // SupportsIOS reports whether iPhones can install from PublicURL. iOS only
 // loads install manifests over HTTPS.
 func (c Config) SupportsIOS() bool { return strings.HasPrefix(c.PublicURL, "https://") }
+
+// UploadOrigin is where browsers send files when it isn't this server.
+func (c Config) UploadOrigin() string {
+	if c.StorageDriver != "s3" {
+		return ""
+	}
+	if c.S3.Endpoint == "" {
+		if c.S3.UsePathStyle {
+			return "https://s3." + c.S3.Region + ".amazonaws.com"
+		}
+		return "https://" + c.S3.Bucket + ".s3." + c.S3.Region + ".amazonaws.com"
+	}
+	u, err := url.Parse(c.S3.Endpoint)
+	if err != nil {
+		return ""
+	}
+	if !c.S3.UsePathStyle {
+		u.Host = c.S3.Bucket + "." + u.Host
+	}
+	return u.Scheme + "://" + u.Host
+}

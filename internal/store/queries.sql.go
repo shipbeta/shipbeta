@@ -13,11 +13,11 @@ import (
 )
 
 const activeLinkBySlug = `-- name: ActiveLinkBySlug :one
-SELECT id, org_id, slug, app_id, build_id, expires_at, revoked_at, created_at FROM share_links
+SELECT id, org_id, slug, app_id, build_id, expires_at, revoked_at, created_at, name, password_hash, install_limit, install_count, created_by FROM share_links
 WHERE slug = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())
 `
 
-// The one query without org_id: the slug itself is the secret.
+// No org_id: the slug itself is the secret.
 func (q *Queries) ActiveLinkBySlug(ctx context.Context, slug string) (ShareLink, error) {
 	row := q.db.QueryRow(ctx, activeLinkBySlug, slug)
 	var i ShareLink
@@ -30,6 +30,11 @@ func (q *Queries) ActiveLinkBySlug(ctx context.Context, slug string) (ShareLink,
 		&i.ExpiresAt,
 		&i.RevokedAt,
 		&i.CreatedAt,
+		&i.Name,
+		&i.PasswordHash,
+		&i.InstallLimit,
+		&i.InstallCount,
+		&i.CreatedBy,
 	)
 	return i, err
 }
@@ -53,7 +58,7 @@ func (q *Queries) AddBuildDevices(ctx context.Context, arg AddBuildDevicesParams
 const claimUpload = `-- name: ClaimUpload :one
 UPDATE uploads SET status = $3
 WHERE org_id = $1 AND id = $2 AND status = 'open' AND expires_at > now()
-RETURNING id, org_id, status, file_name, notes, size_bytes, part_size, storage_key, storage_upload_id, expires_at, created_at
+RETURNING id, org_id, status, file_name, notes, size_bytes, part_size, storage_key, storage_upload_id, expires_at, created_at, created_by
 `
 
 type ClaimUploadParams struct {
@@ -78,18 +83,49 @@ func (q *Queries) ClaimUpload(ctx context.Context, arg ClaimUploadParams) (Uploa
 		&i.StorageUploadID,
 		&i.ExpiresAt,
 		&i.CreatedAt,
+		&i.CreatedBy,
 	)
 	return i, err
 }
 
+const countInstall = `-- name: CountInstall :execrows
+UPDATE share_links SET install_count = install_count + 1
+WHERE org_id = $1 AND id = $2 AND (install_limit IS NULL OR install_count < install_limit)
+`
+
+type CountInstallParams struct {
+	OrgID uuid.UUID
+	ID    uuid.UUID
+}
+
+func (q *Queries) CountInstall(ctx context.Context, arg CountInstallParams) (int64, error) {
+	result, err := q.db.Exec(ctx, countInstall, arg.OrgID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const countUsers = `-- name: CountUsers :one
+SELECT count(*) FROM users
+`
+
+func (q *Queries) CountUsers(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countUsers)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createBuild = `-- name: CreateBuild :one
-INSERT INTO builds (id, org_id, file_name, storage_key, size_bytes, notes)
-VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, org_id, app_id, status, error, file_name, storage_key, icon_key, size_bytes, sha256, name, version, build_number, min_os, signing, team_name, profile_expires_at, notes, created_at
+INSERT INTO builds (id, org_id, created_by, file_name, storage_key, size_bytes, notes)
+VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, org_id, app_id, status, error, file_name, storage_key, icon_key, size_bytes, sha256, name, version, build_number, min_os, signing, team_name, profile_expires_at, notes, created_at, created_by
 `
 
 type CreateBuildParams struct {
 	ID         uuid.UUID
 	OrgID      uuid.UUID
+	CreatedBy  *uuid.UUID
 	FileName   string
 	StorageKey string
 	SizeBytes  int64
@@ -100,6 +136,7 @@ func (q *Queries) CreateBuild(ctx context.Context, arg CreateBuildParams) (Build
 	row := q.db.QueryRow(ctx, createBuild,
 		arg.ID,
 		arg.OrgID,
+		arg.CreatedBy,
 		arg.FileName,
 		arg.StorageKey,
 		arg.SizeBytes,
@@ -126,22 +163,27 @@ func (q *Queries) CreateBuild(ctx context.Context, arg CreateBuildParams) (Build
 		&i.ProfileExpiresAt,
 		&i.Notes,
 		&i.CreatedAt,
+		&i.CreatedBy,
 	)
 	return i, err
 }
 
 const createLink = `-- name: CreateLink :one
-INSERT INTO share_links (id, org_id, slug, app_id, build_id, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, org_id, slug, app_id, build_id, expires_at, revoked_at, created_at
+INSERT INTO share_links (id, org_id, slug, app_id, build_id, created_by, name, password_hash, expires_at, install_limit)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id, org_id, slug, app_id, build_id, expires_at, revoked_at, created_at, name, password_hash, install_limit, install_count, created_by
 `
 
 type CreateLinkParams struct {
-	ID        uuid.UUID
-	OrgID     uuid.UUID
-	Slug      string
-	AppID     uuid.UUID
-	BuildID   *uuid.UUID
-	ExpiresAt *time.Time
+	ID           uuid.UUID
+	OrgID        uuid.UUID
+	Slug         string
+	AppID        uuid.UUID
+	BuildID      *uuid.UUID
+	CreatedBy    *uuid.UUID
+	Name         string
+	PasswordHash string
+	ExpiresAt    *time.Time
+	InstallLimit *int32
 }
 
 func (q *Queries) CreateLink(ctx context.Context, arg CreateLinkParams) (ShareLink, error) {
@@ -151,7 +193,11 @@ func (q *Queries) CreateLink(ctx context.Context, arg CreateLinkParams) (ShareLi
 		arg.Slug,
 		arg.AppID,
 		arg.BuildID,
+		arg.CreatedBy,
+		arg.Name,
+		arg.PasswordHash,
 		arg.ExpiresAt,
+		arg.InstallLimit,
 	)
 	var i ShareLink
 	err := row.Scan(
@@ -163,8 +209,28 @@ func (q *Queries) CreateLink(ctx context.Context, arg CreateLinkParams) (ShareLi
 		&i.ExpiresAt,
 		&i.RevokedAt,
 		&i.CreatedAt,
+		&i.Name,
+		&i.PasswordHash,
+		&i.InstallLimit,
+		&i.InstallCount,
+		&i.CreatedBy,
 	)
 	return i, err
+}
+
+const createMembership = `-- name: CreateMembership :exec
+INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, $3)
+`
+
+type CreateMembershipParams struct {
+	OrgID  uuid.UUID
+	UserID uuid.UUID
+	Role   string
+}
+
+func (q *Queries) CreateMembership(ctx context.Context, arg CreateMembershipParams) error {
+	_, err := q.db.Exec(ctx, createMembership, arg.OrgID, arg.UserID, arg.Role)
+	return err
 }
 
 const createOrganization = `-- name: CreateOrganization :one
@@ -183,14 +249,36 @@ func (q *Queries) CreateOrganization(ctx context.Context, arg CreateOrganization
 	return i, err
 }
 
+const createSession = `-- name: CreateSession :exec
+INSERT INTO sessions (token_hash, user_id, org_id, expires_at) VALUES ($1, $2, $3, $4)
+`
+
+type CreateSessionParams struct {
+	TokenHash []byte
+	UserID    uuid.UUID
+	OrgID     uuid.UUID
+	ExpiresAt time.Time
+}
+
+func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) error {
+	_, err := q.db.Exec(ctx, createSession,
+		arg.TokenHash,
+		arg.UserID,
+		arg.OrgID,
+		arg.ExpiresAt,
+	)
+	return err
+}
+
 const createUpload = `-- name: CreateUpload :one
-INSERT INTO uploads (id, org_id, file_name, notes, size_bytes, part_size, storage_key, storage_upload_id, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id, org_id, status, file_name, notes, size_bytes, part_size, storage_key, storage_upload_id, expires_at, created_at
+INSERT INTO uploads (id, org_id, created_by, file_name, notes, size_bytes, part_size, storage_key, storage_upload_id, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id, org_id, status, file_name, notes, size_bytes, part_size, storage_key, storage_upload_id, expires_at, created_at, created_by
 `
 
 type CreateUploadParams struct {
 	ID              uuid.UUID
 	OrgID           uuid.UUID
+	CreatedBy       *uuid.UUID
 	FileName        string
 	Notes           string
 	SizeBytes       int64
@@ -204,6 +292,7 @@ func (q *Queries) CreateUpload(ctx context.Context, arg CreateUploadParams) (Upl
 	row := q.db.QueryRow(ctx, createUpload,
 		arg.ID,
 		arg.OrgID,
+		arg.CreatedBy,
 		arg.FileName,
 		arg.Notes,
 		arg.SizeBytes,
@@ -225,14 +314,255 @@ func (q *Queries) CreateUpload(ctx context.Context, arg CreateUploadParams) (Upl
 		&i.StorageUploadID,
 		&i.ExpiresAt,
 		&i.CreatedAt,
+		&i.CreatedBy,
+	)
+	return i, err
+}
+
+const createUser = `-- name: CreateUser :one
+INSERT INTO users (id, email, name, password_hash) VALUES ($1, $2, $3, $4) RETURNING id, email, name, password_hash, created_at
+`
+
+type CreateUserParams struct {
+	ID           uuid.UUID
+	Email        string
+	Name         string
+	PasswordHash string
+}
+
+func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, error) {
+	row := q.db.QueryRow(ctx, createUser,
+		arg.ID,
+		arg.Email,
+		arg.Name,
+		arg.PasswordHash,
+	)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Name,
+		&i.PasswordHash,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const deleteApp = `-- name: DeleteApp :execrows
+DELETE FROM apps WHERE org_id = $1 AND id = $2
+`
+
+type DeleteAppParams struct {
+	OrgID uuid.UUID
+	ID    uuid.UUID
+}
+
+func (q *Queries) DeleteApp(ctx context.Context, arg DeleteAppParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteApp, arg.OrgID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteAppBuilds = `-- name: DeleteAppBuilds :many
+DELETE FROM builds WHERE org_id = $1 AND app_id = $2 RETURNING storage_key, icon_key
+`
+
+type DeleteAppBuildsParams struct {
+	OrgID uuid.UUID
+	AppID *uuid.UUID
+}
+
+type DeleteAppBuildsRow struct {
+	StorageKey string
+	IconKey    string
+}
+
+func (q *Queries) DeleteAppBuilds(ctx context.Context, arg DeleteAppBuildsParams) ([]DeleteAppBuildsRow, error) {
+	rows, err := q.db.Query(ctx, deleteAppBuilds, arg.OrgID, arg.AppID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DeleteAppBuildsRow
+	for rows.Next() {
+		var i DeleteAppBuildsRow
+		if err := rows.Scan(&i.StorageKey, &i.IconKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteBuild = `-- name: DeleteBuild :one
+DELETE FROM builds WHERE org_id = $1 AND id = $2 RETURNING storage_key, icon_key
+`
+
+type DeleteBuildParams struct {
+	OrgID uuid.UUID
+	ID    uuid.UUID
+}
+
+type DeleteBuildRow struct {
+	StorageKey string
+	IconKey    string
+}
+
+func (q *Queries) DeleteBuild(ctx context.Context, arg DeleteBuildParams) (DeleteBuildRow, error) {
+	row := q.db.QueryRow(ctx, deleteBuild, arg.OrgID, arg.ID)
+	var i DeleteBuildRow
+	err := row.Scan(&i.StorageKey, &i.IconKey)
+	return i, err
+}
+
+const deleteExpiredSessions = `-- name: DeleteExpiredSessions :exec
+DELETE FROM sessions WHERE expires_at <= now()
+`
+
+func (q *Queries) DeleteExpiredSessions(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, deleteExpiredSessions)
+	return err
+}
+
+const deleteOldFailedBuilds = `-- name: DeleteOldFailedBuilds :many
+DELETE FROM builds WHERE status = 'failed' AND created_at < now() - interval '7 days' RETURNING storage_key, icon_key
+`
+
+type DeleteOldFailedBuildsRow struct {
+	StorageKey string
+	IconKey    string
+}
+
+// Maintenance across all organizations.
+func (q *Queries) DeleteOldFailedBuilds(ctx context.Context) ([]DeleteOldFailedBuildsRow, error) {
+	rows, err := q.db.Query(ctx, deleteOldFailedBuilds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DeleteOldFailedBuildsRow
+	for rows.Next() {
+		var i DeleteOldFailedBuildsRow
+		if err := rows.Scan(&i.StorageKey, &i.IconKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteOldUploads = `-- name: DeleteOldUploads :exec
+DELETE FROM uploads WHERE status IN ('completed', 'aborted') AND created_at < now() - interval '7 days'
+`
+
+// Maintenance across all organizations.
+func (q *Queries) DeleteOldUploads(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, deleteOldUploads)
+	return err
+}
+
+const deleteOtherSessions = `-- name: DeleteOtherSessions :exec
+DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2
+`
+
+type DeleteOtherSessionsParams struct {
+	UserID    uuid.UUID
+	TokenHash []byte
+}
+
+func (q *Queries) DeleteOtherSessions(ctx context.Context, arg DeleteOtherSessionsParams) error {
+	_, err := q.db.Exec(ctx, deleteOtherSessions, arg.UserID, arg.TokenHash)
+	return err
+}
+
+const deleteSession = `-- name: DeleteSession :exec
+DELETE FROM sessions WHERE token_hash = $1
+`
+
+func (q *Queries) DeleteSession(ctx context.Context, tokenHash []byte) error {
+	_, err := q.db.Exec(ctx, deleteSession, tokenHash)
+	return err
+}
+
+const expiredUploads = `-- name: ExpiredUploads :many
+SELECT id, org_id, status, file_name, notes, size_bytes, part_size, storage_key, storage_upload_id, expires_at, created_at, created_by FROM uploads WHERE status IN ('open', 'completing') AND expires_at < now() - interval '1 hour' LIMIT 500
+`
+
+// Maintenance across all organizations.
+func (q *Queries) ExpiredUploads(ctx context.Context) ([]Upload, error) {
+	rows, err := q.db.Query(ctx, expiredUploads)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Upload
+	for rows.Next() {
+		var i Upload
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrgID,
+			&i.Status,
+			&i.FileName,
+			&i.Notes,
+			&i.SizeBytes,
+			&i.PartSize,
+			&i.StorageKey,
+			&i.StorageUploadID,
+			&i.ExpiresAt,
+			&i.CreatedAt,
+			&i.CreatedBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const failStuckBuilds = `-- name: FailStuckBuilds :exec
+UPDATE builds SET status = 'failed', error = 'Processing took too long. Try uploading it again.'
+WHERE status = 'processing' AND created_at < now() - interval '3 hours'
+`
+
+// Maintenance across all organizations.
+func (q *Queries) FailStuckBuilds(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, failStuckBuilds)
+	return err
+}
+
+const firstMembership = `-- name: FirstMembership :one
+SELECT org_id, user_id, role, created_at FROM memberships WHERE user_id = $1 ORDER BY created_at, org_id LIMIT 1
+`
+
+func (q *Queries) FirstMembership(ctx context.Context, userID uuid.UUID) (Membership, error) {
+	row := q.db.QueryRow(ctx, firstMembership, userID)
+	var i Membership
+	err := row.Scan(
+		&i.OrgID,
+		&i.UserID,
+		&i.Role,
+		&i.CreatedAt,
 	)
 	return i, err
 }
 
 const firstOrganization = `-- name: FirstOrganization :one
+
 SELECT id, name, created_at FROM organizations ORDER BY created_at, id LIMIT 1
 `
 
+// Every query on tenant data takes org_id. The exceptions say why.
 func (q *Queries) FirstOrganization(ctx context.Context) (Organization, error) {
 	row := q.db.QueryRow(ctx, firstOrganization)
 	var i Organization
@@ -264,7 +594,7 @@ func (q *Queries) GetApp(ctx context.Context, arg GetAppParams) (App, error) {
 }
 
 const getBuild = `-- name: GetBuild :one
-SELECT id, org_id, app_id, status, error, file_name, storage_key, icon_key, size_bytes, sha256, name, version, build_number, min_os, signing, team_name, profile_expires_at, notes, created_at FROM builds WHERE org_id = $1 AND id = $2
+SELECT id, org_id, app_id, status, error, file_name, storage_key, icon_key, size_bytes, sha256, name, version, build_number, min_os, signing, team_name, profile_expires_at, notes, created_at, created_by FROM builds WHERE org_id = $1 AND id = $2
 `
 
 type GetBuildParams struct {
@@ -295,13 +625,90 @@ func (q *Queries) GetBuild(ctx context.Context, arg GetBuildParams) (Build, erro
 		&i.ProfileExpiresAt,
 		&i.Notes,
 		&i.CreatedAt,
+		&i.CreatedBy,
 	)
 	return i, err
 }
 
+const getLink = `-- name: GetLink :one
+SELECT id, org_id, slug, app_id, build_id, expires_at, revoked_at, created_at, name, password_hash, install_limit, install_count, created_by FROM share_links WHERE org_id = $1 AND id = $2
+`
+
+type GetLinkParams struct {
+	OrgID uuid.UUID
+	ID    uuid.UUID
+}
+
+func (q *Queries) GetLink(ctx context.Context, arg GetLinkParams) (ShareLink, error) {
+	row := q.db.QueryRow(ctx, getLink, arg.OrgID, arg.ID)
+	var i ShareLink
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.Slug,
+		&i.AppID,
+		&i.BuildID,
+		&i.ExpiresAt,
+		&i.RevokedAt,
+		&i.CreatedAt,
+		&i.Name,
+		&i.PasswordHash,
+		&i.InstallLimit,
+		&i.InstallCount,
+		&i.CreatedBy,
+	)
+	return i, err
+}
+
+const latestBuilds = `-- name: LatestBuilds :many
+SELECT DISTINCT ON (app_id) id, org_id, app_id, status, error, file_name, storage_key, icon_key, size_bytes, sha256, name, version, build_number, min_os, signing, team_name, profile_expires_at, notes, created_at, created_by FROM builds WHERE org_id = $1 AND status = 'ready'
+ORDER BY app_id, id DESC
+`
+
+func (q *Queries) LatestBuilds(ctx context.Context, orgID uuid.UUID) ([]Build, error) {
+	rows, err := q.db.Query(ctx, latestBuilds, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Build
+	for rows.Next() {
+		var i Build
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrgID,
+			&i.AppID,
+			&i.Status,
+			&i.Error,
+			&i.FileName,
+			&i.StorageKey,
+			&i.IconKey,
+			&i.SizeBytes,
+			&i.Sha256,
+			&i.Name,
+			&i.Version,
+			&i.BuildNumber,
+			&i.MinOs,
+			&i.Signing,
+			&i.TeamName,
+			&i.ProfileExpiresAt,
+			&i.Notes,
+			&i.CreatedAt,
+			&i.CreatedBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const latestReadyBuild = `-- name: LatestReadyBuild :one
-SELECT id, org_id, app_id, status, error, file_name, storage_key, icon_key, size_bytes, sha256, name, version, build_number, min_os, signing, team_name, profile_expires_at, notes, created_at FROM builds WHERE org_id = $1 AND app_id = $2 AND status = 'ready'
-ORDER BY created_at DESC, id DESC LIMIT 1
+SELECT id, org_id, app_id, status, error, file_name, storage_key, icon_key, size_bytes, sha256, name, version, build_number, min_os, signing, team_name, profile_expires_at, notes, created_at, created_by FROM builds WHERE org_id = $1 AND app_id = $2 AND status = 'ready'
+ORDER BY id DESC LIMIT 1
 `
 
 type LatestReadyBuildParams struct {
@@ -332,8 +739,171 @@ func (q *Queries) LatestReadyBuild(ctx context.Context, arg LatestReadyBuildPara
 		&i.ProfileExpiresAt,
 		&i.Notes,
 		&i.CreatedAt,
+		&i.CreatedBy,
 	)
 	return i, err
+}
+
+const listApps = `-- name: ListApps :many
+SELECT apps.id, apps.org_id, apps.platform, apps.bundle_id, apps.name, apps.created_at,
+    (SELECT count(*) FROM builds b WHERE b.app_id = apps.id AND b.status = 'ready') AS build_count,
+    (SELECT count(*) FROM install_events e JOIN builds b ON b.id = e.build_id WHERE b.app_id = apps.id) AS install_count
+FROM apps WHERE apps.org_id = $1
+`
+
+type ListAppsRow struct {
+	App          App
+	BuildCount   int64
+	InstallCount int64
+}
+
+func (q *Queries) ListApps(ctx context.Context, orgID uuid.UUID) ([]ListAppsRow, error) {
+	rows, err := q.db.Query(ctx, listApps, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAppsRow
+	for rows.Next() {
+		var i ListAppsRow
+		if err := rows.Scan(
+			&i.App.ID,
+			&i.App.OrgID,
+			&i.App.Platform,
+			&i.App.BundleID,
+			&i.App.Name,
+			&i.App.CreatedAt,
+			&i.BuildCount,
+			&i.InstallCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listBuilds = `-- name: ListBuilds :many
+SELECT builds.id, builds.org_id, builds.app_id, builds.status, builds.error, builds.file_name, builds.storage_key, builds.icon_key, builds.size_bytes, builds.sha256, builds.name, builds.version, builds.build_number, builds.min_os, builds.signing, builds.team_name, builds.profile_expires_at, builds.notes, builds.created_at, builds.created_by, (SELECT count(*) FROM install_events e WHERE e.build_id = builds.id) AS install_count
+FROM builds
+WHERE builds.org_id = $1 AND builds.app_id = $2 AND builds.status = 'ready'
+    AND ($3::uuid IS NULL OR builds.id < $3::uuid)
+ORDER BY builds.id DESC LIMIT $4
+`
+
+type ListBuildsParams struct {
+	OrgID   uuid.UUID
+	AppID   *uuid.UUID
+	Before  *uuid.UUID
+	MaxRows int32
+}
+
+type ListBuildsRow struct {
+	Build        Build
+	InstallCount int64
+}
+
+func (q *Queries) ListBuilds(ctx context.Context, arg ListBuildsParams) ([]ListBuildsRow, error) {
+	rows, err := q.db.Query(ctx, listBuilds,
+		arg.OrgID,
+		arg.AppID,
+		arg.Before,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListBuildsRow
+	for rows.Next() {
+		var i ListBuildsRow
+		if err := rows.Scan(
+			&i.Build.ID,
+			&i.Build.OrgID,
+			&i.Build.AppID,
+			&i.Build.Status,
+			&i.Build.Error,
+			&i.Build.FileName,
+			&i.Build.StorageKey,
+			&i.Build.IconKey,
+			&i.Build.SizeBytes,
+			&i.Build.Sha256,
+			&i.Build.Name,
+			&i.Build.Version,
+			&i.Build.BuildNumber,
+			&i.Build.MinOs,
+			&i.Build.Signing,
+			&i.Build.TeamName,
+			&i.Build.ProfileExpiresAt,
+			&i.Build.Notes,
+			&i.Build.CreatedAt,
+			&i.Build.CreatedBy,
+			&i.InstallCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLinks = `-- name: ListLinks :many
+SELECT id, org_id, slug, app_id, build_id, expires_at, revoked_at, created_at, name, password_hash, install_limit, install_count, created_by FROM share_links WHERE org_id = $1 AND app_id = $2 ORDER BY id DESC
+`
+
+type ListLinksParams struct {
+	OrgID uuid.UUID
+	AppID uuid.UUID
+}
+
+func (q *Queries) ListLinks(ctx context.Context, arg ListLinksParams) ([]ShareLink, error) {
+	rows, err := q.db.Query(ctx, listLinks, arg.OrgID, arg.AppID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ShareLink
+	for rows.Next() {
+		var i ShareLink
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrgID,
+			&i.Slug,
+			&i.AppID,
+			&i.BuildID,
+			&i.ExpiresAt,
+			&i.RevokedAt,
+			&i.CreatedAt,
+			&i.Name,
+			&i.PasswordHash,
+			&i.InstallLimit,
+			&i.InstallCount,
+			&i.CreatedBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockSetup = `-- name: LockSetup :exec
+SELECT pg_advisory_xact_lock(7305001)
+`
+
+// Makes two simultaneous first-time setups run one after the other.
+func (q *Queries) LockSetup(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockSetup)
+	return err
 }
 
 const markBuildFailed = `-- name: MarkBuildFailed :exec
@@ -354,7 +924,7 @@ func (q *Queries) MarkBuildFailed(ctx context.Context, arg MarkBuildFailedParams
 const markBuildReady = `-- name: MarkBuildReady :one
 UPDATE builds SET status = 'ready', app_id = $3, sha256 = $4, icon_key = $5, name = $6, version = $7,
     build_number = $8, min_os = $9, signing = $10, team_name = $11, profile_expires_at = $12
-WHERE org_id = $1 AND id = $2 AND status = 'processing' RETURNING id, org_id, app_id, status, error, file_name, storage_key, icon_key, size_bytes, sha256, name, version, build_number, min_os, signing, team_name, profile_expires_at, notes, created_at
+WHERE org_id = $1 AND id = $2 AND status = 'processing' RETURNING id, org_id, app_id, status, error, file_name, storage_key, icon_key, size_bytes, sha256, name, version, build_number, min_os, signing, team_name, profile_expires_at, notes, created_at, created_by
 `
 
 type MarkBuildReadyParams struct {
@@ -408,17 +978,133 @@ func (q *Queries) MarkBuildReady(ctx context.Context, arg MarkBuildReadyParams) 
 		&i.ProfileExpiresAt,
 		&i.Notes,
 		&i.CreatedAt,
+		&i.CreatedBy,
 	)
 	return i, err
 }
 
-const processingBuilds = `-- name: ProcessingBuilds :many
-SELECT id, org_id, app_id, status, error, file_name, storage_key, icon_key, size_bytes, sha256, name, version, build_number, min_os, signing, team_name, profile_expires_at, notes, created_at FROM builds WHERE status = 'processing' ORDER BY created_at
+const recordInstall = `-- name: RecordInstall :execrows
+INSERT INTO install_events (id, org_id, link_id, build_id) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING
 `
 
-// Used once at startup to resume work interrupted by a restart.
-func (q *Queries) ProcessingBuilds(ctx context.Context) ([]Build, error) {
-	rows, err := q.db.Query(ctx, processingBuilds)
+type RecordInstallParams struct {
+	ID      uuid.UUID
+	OrgID   uuid.UUID
+	LinkID  uuid.UUID
+	BuildID uuid.UUID
+}
+
+func (q *Queries) RecordInstall(ctx context.Context, arg RecordInstallParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recordInstall,
+		arg.ID,
+		arg.OrgID,
+		arg.LinkID,
+		arg.BuildID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const renameOrganization = `-- name: RenameOrganization :exec
+UPDATE organizations SET name = $2 WHERE id = $1
+`
+
+type RenameOrganizationParams struct {
+	ID   uuid.UUID
+	Name string
+}
+
+func (q *Queries) RenameOrganization(ctx context.Context, arg RenameOrganizationParams) error {
+	_, err := q.db.Exec(ctx, renameOrganization, arg.ID, arg.Name)
+	return err
+}
+
+const revokeLink = `-- name: RevokeLink :execrows
+UPDATE share_links SET revoked_at = coalesce(revoked_at, now()) WHERE org_id = $1 AND id = $2
+`
+
+type RevokeLinkParams struct {
+	OrgID uuid.UUID
+	ID    uuid.UUID
+}
+
+func (q *Queries) RevokeLink(ctx context.Context, arg RevokeLinkParams) (int64, error) {
+	result, err := q.db.Exec(ctx, revokeLink, arg.OrgID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const sessionByToken = `-- name: SessionByToken :one
+SELECT users.id, users.email, users.name, users.password_hash, users.created_at, organizations.id, organizations.name, organizations.created_at, m.role
+FROM sessions s
+JOIN users ON users.id = s.user_id
+JOIN organizations ON organizations.id = s.org_id
+JOIN memberships m ON m.org_id = s.org_id AND m.user_id = s.user_id
+WHERE s.token_hash = $1 AND s.expires_at > now()
+`
+
+type SessionByTokenRow struct {
+	User         User
+	Organization Organization
+	Role         string
+}
+
+func (q *Queries) SessionByToken(ctx context.Context, tokenHash []byte) (SessionByTokenRow, error) {
+	row := q.db.QueryRow(ctx, sessionByToken, tokenHash)
+	var i SessionByTokenRow
+	err := row.Scan(
+		&i.User.ID,
+		&i.User.Email,
+		&i.User.Name,
+		&i.User.PasswordHash,
+		&i.User.CreatedAt,
+		&i.Organization.ID,
+		&i.Organization.Name,
+		&i.Organization.CreatedAt,
+		&i.Role,
+	)
+	return i, err
+}
+
+const setUploadStatus = `-- name: SetUploadStatus :exec
+UPDATE uploads SET status = $3 WHERE org_id = $1 AND id = $2
+`
+
+type SetUploadStatusParams struct {
+	OrgID  uuid.UUID
+	ID     uuid.UUID
+	Status string
+}
+
+func (q *Queries) SetUploadStatus(ctx context.Context, arg SetUploadStatusParams) error {
+	_, err := q.db.Exec(ctx, setUploadStatus, arg.OrgID, arg.ID, arg.Status)
+	return err
+}
+
+const setUserPassword = `-- name: SetUserPassword :exec
+UPDATE users SET password_hash = $2 WHERE id = $1
+`
+
+type SetUserPasswordParams struct {
+	ID           uuid.UUID
+	PasswordHash string
+}
+
+func (q *Queries) SetUserPassword(ctx context.Context, arg SetUserPasswordParams) error {
+	_, err := q.db.Exec(ctx, setUserPassword, arg.ID, arg.PasswordHash)
+	return err
+}
+
+const unfinishedBuilds = `-- name: UnfinishedBuilds :many
+SELECT id, org_id, app_id, status, error, file_name, storage_key, icon_key, size_bytes, sha256, name, version, build_number, min_os, signing, team_name, profile_expires_at, notes, created_at, created_by FROM builds WHERE org_id = $1 AND status <> 'ready' ORDER BY id DESC LIMIT 20
+`
+
+func (q *Queries) UnfinishedBuilds(ctx context.Context, orgID uuid.UUID) ([]Build, error) {
+	rows, err := q.db.Query(ctx, unfinishedBuilds, orgID)
 	if err != nil {
 		return nil, err
 	}
@@ -446,6 +1132,7 @@ func (q *Queries) ProcessingBuilds(ctx context.Context) ([]Build, error) {
 			&i.ProfileExpiresAt,
 			&i.Notes,
 			&i.CreatedAt,
+			&i.CreatedBy,
 		); err != nil {
 			return nil, err
 		}
@@ -457,36 +1144,84 @@ func (q *Queries) ProcessingBuilds(ctx context.Context) ([]Build, error) {
 	return items, nil
 }
 
-const revokeLink = `-- name: RevokeLink :execrows
-UPDATE share_links SET revoked_at = coalesce(revoked_at, now()) WHERE org_id = $1 AND id = $2
+const updateBuildNotes = `-- name: UpdateBuildNotes :one
+UPDATE builds SET notes = $3 WHERE org_id = $1 AND id = $2 RETURNING id, org_id, app_id, status, error, file_name, storage_key, icon_key, size_bytes, sha256, name, version, build_number, min_os, signing, team_name, profile_expires_at, notes, created_at, created_by
 `
 
-type RevokeLinkParams struct {
+type UpdateBuildNotesParams struct {
 	OrgID uuid.UUID
 	ID    uuid.UUID
+	Notes string
 }
 
-func (q *Queries) RevokeLink(ctx context.Context, arg RevokeLinkParams) (int64, error) {
-	result, err := q.db.Exec(ctx, revokeLink, arg.OrgID, arg.ID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) UpdateBuildNotes(ctx context.Context, arg UpdateBuildNotesParams) (Build, error) {
+	row := q.db.QueryRow(ctx, updateBuildNotes, arg.OrgID, arg.ID, arg.Notes)
+	var i Build
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.AppID,
+		&i.Status,
+		&i.Error,
+		&i.FileName,
+		&i.StorageKey,
+		&i.IconKey,
+		&i.SizeBytes,
+		&i.Sha256,
+		&i.Name,
+		&i.Version,
+		&i.BuildNumber,
+		&i.MinOs,
+		&i.Signing,
+		&i.TeamName,
+		&i.ProfileExpiresAt,
+		&i.Notes,
+		&i.CreatedAt,
+		&i.CreatedBy,
+	)
+	return i, err
 }
 
-const setUploadStatus = `-- name: SetUploadStatus :exec
-UPDATE uploads SET status = $3 WHERE org_id = $1 AND id = $2
+const updateLink = `-- name: UpdateLink :one
+UPDATE share_links SET name = $3, password_hash = $4, expires_at = $5, install_limit = $6
+WHERE org_id = $1 AND id = $2 AND revoked_at IS NULL RETURNING id, org_id, slug, app_id, build_id, expires_at, revoked_at, created_at, name, password_hash, install_limit, install_count, created_by
 `
 
-type SetUploadStatusParams struct {
-	OrgID  uuid.UUID
-	ID     uuid.UUID
-	Status string
+type UpdateLinkParams struct {
+	OrgID        uuid.UUID
+	ID           uuid.UUID
+	Name         string
+	PasswordHash string
+	ExpiresAt    *time.Time
+	InstallLimit *int32
 }
 
-func (q *Queries) SetUploadStatus(ctx context.Context, arg SetUploadStatusParams) error {
-	_, err := q.db.Exec(ctx, setUploadStatus, arg.OrgID, arg.ID, arg.Status)
-	return err
+func (q *Queries) UpdateLink(ctx context.Context, arg UpdateLinkParams) (ShareLink, error) {
+	row := q.db.QueryRow(ctx, updateLink,
+		arg.OrgID,
+		arg.ID,
+		arg.Name,
+		arg.PasswordHash,
+		arg.ExpiresAt,
+		arg.InstallLimit,
+	)
+	var i ShareLink
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.Slug,
+		&i.AppID,
+		&i.BuildID,
+		&i.ExpiresAt,
+		&i.RevokedAt,
+		&i.CreatedAt,
+		&i.Name,
+		&i.PasswordHash,
+		&i.InstallLimit,
+		&i.InstallCount,
+		&i.CreatedBy,
+	)
+	return i, err
 }
 
 const upsertApp = `-- name: UpsertApp :one
@@ -518,6 +1253,40 @@ func (q *Queries) UpsertApp(ctx context.Context, arg UpsertAppParams) (App, erro
 		&i.Platform,
 		&i.BundleID,
 		&i.Name,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const userByEmail = `-- name: UserByEmail :one
+SELECT id, email, name, password_hash, created_at FROM users WHERE lower(email) = lower($1::text)
+`
+
+func (q *Queries) UserByEmail(ctx context.Context, email string) (User, error) {
+	row := q.db.QueryRow(ctx, userByEmail, email)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Name,
+		&i.PasswordHash,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const userByID = `-- name: UserByID :one
+SELECT id, email, name, password_hash, created_at FROM users WHERE id = $1
+`
+
+func (q *Queries) UserByID(ctx context.Context, id uuid.UUID) (User, error) {
+	row := q.db.QueryRow(ctx, userByID, id)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Name,
+		&i.PasswordHash,
 		&i.CreatedAt,
 	)
 	return i, err

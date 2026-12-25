@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"howett.net/plist"
 
@@ -302,7 +303,7 @@ func TestClosedLinksRefuseEverything(t *testing.T) {
 				target = u.Query().Get("url")
 			}
 			closeLink(l)
-			for _, u := range []string{l.URL, target, l.URL + "/icon.png", l.URL + "/qr.png"} {
+			for _, u := range []string{l.URL, target, target[:strings.LastIndex(target, "/")] + "/icon.png", l.URL + "/qr.png"} {
 				if res, body := e.do("GET", u, "", nil); res.StatusCode != 404 || bytes.Contains(body, []byte(b.Name)) {
 					t.Errorf("%s: GET %s = %d", name, u, res.StatusCode)
 				}
@@ -361,13 +362,10 @@ func TestUninstallableBuildsExplainWhy(t *testing.T) {
 
 func TestAPIRequiresToken(t *testing.T) {
 	e := start(t)
-	id := "/00000000-0000-0000-0000-000000000000"
-	for _, ep := range []string{"POST /uploads", "POST /uploads" + id + "/complete", "DELETE /uploads" + id,
-		"GET /builds" + id, "PUT /builds", "POST /links", "DELETE /links" + id} {
-		method, path, _ := strings.Cut(ep, " ")
+	for _, ep := range privateEndpoints(t) {
 		for _, auth := range []string{"", "wrong"} {
-			if res, _ := e.do(method, "/api/v1"+path, auth, []byte("{}")); res.StatusCode != 401 {
-				t.Errorf("%s with token %q = %d", ep, auth, res.StatusCode)
+			if res, _ := e.do(ep.method, ep.at(uuid.Nil), auth, []byte("{}")); res.StatusCode != 401 {
+				t.Errorf("%s %s with token %q = %d", ep.method, ep.path, auth, res.StatusCode)
 			}
 		}
 	}
@@ -394,8 +392,11 @@ func TestResumesAfterRestart(t *testing.T) {
 	}
 	defer db.Close(context.Background())
 	e.app.Close()
-	if _, err := db.Exec(t.Context(), "UPDATE builds SET status = 'processing', app_id = NULL WHERE id = $1", b.ID); err != nil {
-		t.Fatal(err)
+	for _, sql := range []string{"UPDATE builds SET status = 'processing', app_id = NULL",
+		"UPDATE river_job SET state = 'available', finalized_at = NULL, attempt = 0 WHERE kind = 'process_build'"} {
+		if _, err := db.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if e.app, err = New(t.Context(), e.cfg, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
 		t.Fatal(err)

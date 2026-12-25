@@ -1,0 +1,121 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/archivo/wdth.css";
+
+/* Follows the system setting; there is no separate switch. */
+@custom-variant dark (@media (prefers-color-scheme: dark));
+
+@theme inline {
+    --font-heading: var(--font-sans);
+    --font-sans: 'Archivo Variable', system-ui, sans-serif;
+    --color-flag-red: var(--flag-red);
+    --color-flag-blue: var(--flag-blue);
+    --color-flag-yellow: var(--flag-yellow);
+    --color-ring: var(--ring);
+    --color-input: var(--input);
+    --color-border: var(--border);
+    --color-destructive: var(--destructive);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-accent: var(--accent);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-muted: var(--muted);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-secondary: var(--secondary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-primary: var(--primary);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-popover: var(--popover);
+    --color-card-foreground: var(--card-foreground);
+    --color-card: var(--card);
+    --color-foreground: var(--foreground);
+    --color-background: var(--background);
+    --radius-sm: calc(var(--radius) * 0.6);
+    --radius-md: calc(var(--radius) * 0.8);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+    --radius-2xl: calc(var(--radius) * 1.8);
+    --radius-3xl: calc(var(--radius) * 2.2);
+    --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+:root {
+    color-scheme: light dark;
+    --background: #f3f6f9;
+    --foreground: #10203a;
+    --card: #ffffff;
+    --card-foreground: #10203a;
+    --popover: #ffffff;
+    --popover-foreground: #10203a;
+    --primary: #123e8a;
+    --primary-foreground: #ffffff;
+    --secondary: #e6ecf3;
+    --secondary-foreground: #10203a;
+    --muted: #e9eef4;
+    --muted-foreground: #53627a;
+    --accent: #e6ecf3;
+    --accent-foreground: #10203a;
+    --destructive: #b91c2b;
+    --border: #d3dce6;
+    --input: #8493a8;
+    --ring: #2f6bdb;
+    --radius: 0.5rem;
+    --flag-red: #d6212f;
+    --flag-blue: #123e8a;
+    --flag-yellow: #f4b400;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --background: #0c1729;
+        --foreground: #e8eef6;
+        --card: #132239;
+        --card-foreground: #e8eef6;
+        --popover: #182a45;
+        --popover-foreground: #e8eef6;
+        --primary: #8db4ff;
+        --primary-foreground: #0c1729;
+        --secondary: #1e3250;
+        --secondary-foreground: #e8eef6;
+        --muted: #1a2c47;
+        --muted-foreground: #9db0c8;
+        --accent: #1e3250;
+        --accent-foreground: #e8eef6;
+        --destructive: #ff8a8f;
+        --border: #263a55;
+        --input: #5f7594;
+        --ring: #8db4ff;
+        --flag-red: #f0404d;
+        --flag-blue: #4b83ea;
+        --flag-yellow: #f4b400;
+    }
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+  }
+  html {
+    @apply font-sans;
+  }
+  button:not(:disabled), [role="menuitem"] {
+    cursor: pointer;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, ::before, ::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+/* Version numbers are what people look for, so they get their own wide cut. */
+@utility version {
+  font-stretch: 116%;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}

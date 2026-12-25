@@ -4,7 +4,9 @@ package install
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"html/template"
@@ -16,8 +18,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/skip2/go-qrcode"
 
+	"github.com/shipbeta/shipbeta/internal/auth"
 	"github.com/shipbeta/shipbeta/internal/parser"
 	"github.com/shipbeta/shipbeta/internal/signing"
 	"github.com/shipbeta/shipbeta/internal/storage"
@@ -25,11 +29,15 @@ import (
 )
 
 // ticketTTL covers someone opening the page and tapping Install a while later.
-// fileTTL covers the download itself, including retries on a slow connection.
+// fileTTL only has to cover starting the download. It is short because a storage
+// URL that was already handed out keeps working after its link is turned off.
 const (
 	ticketTTL = time.Hour
-	fileTTL   = 2 * time.Hour
+	fileTTL   = 15 * time.Minute
+	unlockTTL = 12 * time.Hour
 )
+
+const unlockCookie = "shipbeta_link"
 
 //go:embed page.html
 var pageHTML string
@@ -41,16 +49,22 @@ type Handler struct {
 	files     storage.Storage
 	publicURL string
 	tickets   *signing.Signer
+	unlocks   *signing.Signer
+	guesses   *auth.Limiter
+	ipHeader  string
 	log       *slog.Logger
 }
 
-func New(st *store.Store, files storage.Storage, publicURL string, secret []byte, log *slog.Logger) *Handler {
-	return &Handler{store: st, files: files, publicURL: publicURL, tickets: signing.New(secret, "install-ticket"), log: log}
+func New(st *store.Store, files storage.Storage, publicURL string, secret []byte, ipHeader string, log *slog.Logger) *Handler {
+	return &Handler{store: st, files: files, publicURL: publicURL, log: log, ipHeader: ipHeader,
+		tickets: signing.New(secret, "install-ticket"), unlocks: signing.New(secret, "link-unlock"),
+		guesses: auth.NewLimiter(10, 15*time.Minute)}
 }
 
 func (h *Handler) Routes(r chi.Router) {
 	r.Get("/i/{slug}", h.page)
-	r.Get("/i/{slug}/icon.png", h.icon)
+	r.Post("/i/{slug}", h.unlock)
+	r.Get("/i/{slug}/{ticket}/icon.png", h.icon)
 	r.Get("/i/{slug}/qr.png", h.qr)
 	r.Get("/i/{slug}/{ticket}/manifest.plist", h.manifest)
 	r.Get("/i/{slug}/{ticket}/download", h.download)
@@ -61,61 +75,149 @@ func NewSlug() string { return strings.ToLower(rand.Text()[:20]) } // 100 random
 func (h *Handler) LinkURL(slug string) string { return h.publicURL + "/i/" + slug }
 
 type ticket struct {
-	Link  uuid.UUID `json:"l"`
-	Build uuid.UUID `json:"b"`
+	ID      uuid.UUID `json:"i"` // counts each install once, however often it is retried
+	Link    uuid.UUID `json:"l"`
+	Build   uuid.UUID `json:"b"`
+	Version string    `json:"v"`
 }
 
-var errGone = errors.New("link is not available")
+type unlocked struct {
+	Link    uuid.UUID `json:"l"`
+	Version string    `json:"v"`
+}
 
-// resolve finds the link and its build. Every route calls it, so revoking or
-// expiring a link also stops tickets that were already handed out.
-func (h *Handler) resolve(ctx context.Context, slug, token string) (store.ShareLink, store.Build, error) {
-	link, err := h.store.ActiveLinkBySlug(ctx, slug)
+var (
+	errGone   = errors.New("link is not available")
+	errLocked = errors.New("link needs a password")
+)
+
+// version changes with the password, which locks out everyone who used the old one.
+func version(l store.ShareLink) string {
+	if l.PasswordHash == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(l.PasswordHash))
+	return base64.RawURLEncoding.EncodeToString(sum[:9])
+}
+
+func (h *Handler) isUnlocked(r *http.Request, l store.ShareLink) bool {
+	if l.PasswordHash == "" {
+		return true
+	}
+	c, err := r.Cookie(unlockCookie)
+	var u unlocked
+	return err == nil && h.unlocks.Verify(c.Value, &u) == nil && u.Link == l.ID && u.Version == version(l)
+}
+
+// resolve finds the link and its build. Every route calls it, so turning off a
+// link, letting it expire or changing its password also stops tickets that were
+// already handed out. token is empty for the page itself.
+func (h *Handler) resolve(r *http.Request, token string) (link store.ShareLink, b store.Build, t ticket, err error) {
+	ctx := r.Context()
+	link, err = h.store.ActiveLinkBySlug(ctx, chi.URLParam(r, "slug"))
 	if store.IsNotFound(err) {
-		return link, store.Build{}, errGone
+		return link, b, t, errGone
 	} else if err != nil {
-		return link, store.Build{}, err
+		return link, b, t, err
 	}
 	want := link.BuildID
 	if token != "" {
-		var t ticket
-		if err := h.tickets.Verify(token, &t); err != nil || t.Link != link.ID {
-			return link, store.Build{}, errGone
+		if err := h.tickets.Verify(token, &t); err != nil || t.Link != link.ID || t.Version != version(link) {
+			return link, b, t, errGone
 		}
 		want = &t.Build // the build shown on the page, even if a newer one arrived
+	} else {
+		if link.InstallLimit != nil && link.InstallCount >= *link.InstallLimit {
+			return link, b, t, errGone
+		}
+		if !h.isUnlocked(r, link) {
+			return link, b, t, errLocked
+		}
 	}
-	var b store.Build
 	if want != nil {
 		b, err = h.store.GetBuild(ctx, store.GetBuildParams{OrgID: link.OrgID, ID: *want})
 	} else {
 		b, err = h.store.LatestReadyBuild(ctx, store.LatestReadyBuildParams{OrgID: link.OrgID, AppID: &link.AppID})
 	}
 	if store.IsNotFound(err) || err == nil && (b.Status != "ready" || b.AppID == nil || *b.AppID != link.AppID) {
-		return link, b, errGone
+		return link, b, t, errGone
 	}
-	return link, b, err
+	return link, b, t, err
 }
 
-func (h *Handler) load(w http.ResponseWriter, r *http.Request, token string) (store.ShareLink, store.Build, store.App, bool) {
-	link, b, err := h.resolve(r.Context(), chi.URLParam(r, "slug"), token)
+func (h *Handler) load(w http.ResponseWriter, r *http.Request, token string) (store.ShareLink, store.Build, store.App, ticket, bool) {
+	link, b, t, err := h.resolve(r, token)
 	var app store.App
 	if err == nil {
 		app, err = h.store.GetApp(r.Context(), store.GetAppParams{OrgID: link.OrgID, ID: link.AppID})
 	}
 	if err != nil {
-		status := http.StatusNotFound
-		if !errors.Is(err, errGone) {
-			status = http.StatusInternalServerError
-			h.log.Error("loading share link", "err", err)
-		}
-		h.render(w, status, pageData{})
-		return link, b, app, false
+		h.renderError(w, err)
+		return link, b, app, t, false
 	}
-	return link, b, app, true
+	return link, b, app, t, true
+}
+
+func (h *Handler) renderError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, errLocked):
+		h.render(w, http.StatusOK, pageData{Locked: true})
+	case errors.Is(err, errGone):
+		h.render(w, http.StatusNotFound, pageData{})
+	default:
+		h.log.Error("loading share link", "err", err)
+		h.render(w, http.StatusInternalServerError, pageData{})
+	}
+}
+
+// unlock checks a link's password and remembers the answer in a cookie.
+func (h *Handler) unlock(w http.ResponseWriter, r *http.Request) {
+	link, _, _, err := h.resolve(r, "")
+	if err != nil && !errors.Is(err, errLocked) {
+		h.renderError(w, err)
+		return
+	}
+	if errors.Is(err, errLocked) {
+		key := auth.ClientIP(r, h.ipHeader) + "|" + link.Slug
+		if !h.guesses.Allow(key) {
+			h.render(w, http.StatusTooManyRequests, pageData{Locked: true, FormError: "Too many attempts. Wait 15 minutes, then try again."})
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		if !auth.CheckPassword(link.PasswordHash, r.PostFormValue("password")) {
+			h.render(w, http.StatusForbidden, pageData{Locked: true, FormError: "That password isn't right."})
+			return
+		}
+		h.guesses.Reset(key)
+		token, err := h.unlocks.Sign(unlocked{Link: link.ID, Version: version(link)}, unlockTTL)
+		if err != nil {
+			h.renderError(w, err)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: unlockCookie, Value: token, Path: "/i/" + link.Slug, MaxAge: int(unlockTTL.Seconds()),
+			HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: strings.HasPrefix(h.publicURL, "https://")})
+	}
+	http.Redirect(w, r, "/i/"+link.Slug, http.StatusSeeOther)
+}
+
+// startInstall counts an install against the link's limit. Retrying with the
+// same ticket is allowed and counted once, because phones often ask twice.
+func (h *Handler) startInstall(ctx context.Context, link store.ShareLink, b store.Build, t ticket) error {
+	return h.store.InTx(ctx, func(_ pgx.Tx, q *store.Queries) error {
+		n, err := q.RecordInstall(ctx, store.RecordInstallParams{ID: t.ID, OrgID: link.OrgID, LinkID: link.ID, BuildID: b.ID})
+		if err != nil || n == 0 {
+			return err
+		}
+		if n, err = q.CountInstall(ctx, store.CountInstallParams{OrgID: link.OrgID, ID: link.ID}); err == nil && n == 0 {
+			err = errGone // the limit was reached; this also undoes the record above
+		}
+		return err
+	})
 }
 
 type pageData struct {
-	Found                      bool
+	Found, Locked              bool
+	FormError                  string
 	Name, Version, BuildNumber string
 	Size, Date, MinOS, Notes   string
 	IOS, HasIcon               bool
@@ -126,11 +228,11 @@ type pageData struct {
 }
 
 func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
-	link, b, app, ok := h.load(w, r, "")
+	link, b, app, _, ok := h.load(w, r, "")
 	if !ok {
 		return
 	}
-	token, err := h.tickets.Sign(ticket{Link: link.ID, Build: b.ID}, ticketTTL)
+	token, err := h.tickets.Sign(ticket{ID: store.NewID(), Link: link.ID, Build: b.ID, Version: version(link)}, ticketTTL)
 	if err != nil {
 		h.log.Error("signing ticket", "err", err)
 		http.Error(w, "Something went wrong.", http.StatusInternalServerError)
@@ -141,7 +243,7 @@ func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 		Found: true, Name: b.Name, Version: b.Version, BuildNumber: b.BuildNumber, Notes: b.Notes,
 		Size: humanSize(b.SizeBytes), Date: b.CreatedAt.UTC().Format("2 January 2006"),
 		IOS: app.Platform == string(parser.IOS), HasIcon: b.IconKey != "",
-		IconURL: base + "/icon.png?b=" + b.ID.String(), QRURL: base + "/qr.png",
+		IconURL: base + "/" + token + "/icon.png", QRURL: base + "/qr.png",
 	}
 	if d.IOS {
 		if b.MinOs != "" {
@@ -172,7 +274,7 @@ func (h *Handler) render(w http.ResponseWriter, status int, d pageData) {
 	hd.Set("Cache-Control", "no-store")
 	hd.Set("Referrer-Policy", "no-referrer")
 	hd.Set("X-Robots-Tag", "noindex")
-	hd.Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'nonce-"+d.Nonce+"'; base-uri 'none'; frame-ancestors 'none'")
+	hd.Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'nonce-"+d.Nonce+"'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 	w.WriteHeader(status)
 	if err := page.Execute(w, d); err != nil {
 		h.log.Error("rendering install page", "err", err)
@@ -181,7 +283,7 @@ func (h *Handler) render(w http.ResponseWriter, status int, d pageData) {
 
 func (h *Handler) manifest(w http.ResponseWriter, r *http.Request) {
 	token := chi.URLParam(r, "ticket")
-	link, b, app, ok := h.load(w, r, token)
+	link, b, app, t, ok := h.load(w, r, token)
 	if !ok {
 		return
 	}
@@ -189,11 +291,15 @@ func (h *Handler) manifest(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if err := h.startInstall(r.Context(), link, b, t); err != nil {
+		h.renderError(w, err)
+		return
+	}
 	appURL, err := h.files.DownloadURL(r.Context(), b.StorageKey, storage.Download{
-		Filename: fileName(b, "ipa"), ContentType: "application/octet-stream", TTL: fileTTL})
+		Filename: FileName(b, "ipa"), ContentType: "application/octet-stream", TTL: fileTTL})
 	m := Manifest{BundleID: app.BundleID, Version: b.Version, Title: b.Name, AppURL: appURL}
 	if b.IconKey != "" {
-		m.IconURL = h.LinkURL(link.Slug) + "/icon.png?b=" + b.ID.String()
+		m.IconURL = h.LinkURL(link.Slug) + "/" + token + "/icon.png"
 	}
 	var out []byte
 	if err == nil {
@@ -210,7 +316,7 @@ func (h *Handler) manifest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) download(w http.ResponseWriter, r *http.Request) {
-	_, b, app, ok := h.load(w, r, chi.URLParam(r, "ticket"))
+	link, b, app, t, ok := h.load(w, r, chi.URLParam(r, "ticket"))
 	if !ok {
 		return
 	}
@@ -218,8 +324,12 @@ func (h *Handler) download(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if err := h.startInstall(r.Context(), link, b, t); err != nil {
+		h.renderError(w, err)
+		return
+	}
 	u, err := h.files.DownloadURL(r.Context(), b.StorageKey, storage.Download{
-		Filename: fileName(b, "apk"), ContentType: "application/vnd.android.package-archive", TTL: fileTTL})
+		Filename: FileName(b, "apk"), ContentType: "application/vnd.android.package-archive", TTL: fileTTL})
 	if err != nil {
 		h.log.Error("creating download URL", "build", b.ID, "err", err)
 		http.Error(w, "Something went wrong.", http.StatusInternalServerError)
@@ -231,7 +341,7 @@ func (h *Handler) download(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) icon(w http.ResponseWriter, r *http.Request) {
-	_, b, err := h.resolve(r.Context(), chi.URLParam(r, "slug"), "")
+	_, b, _, err := h.resolve(r, chi.URLParam(r, "ticket"))
 	if err != nil || b.IconKey == "" {
 		http.NotFound(w, r)
 		return
@@ -249,7 +359,7 @@ func (h *Handler) icon(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) qr(w http.ResponseWriter, r *http.Request) {
-	link, _, err := h.resolve(r.Context(), chi.URLParam(r, "slug"), "")
+	link, err := h.store.ActiveLinkBySlug(r.Context(), chi.URLParam(r, "slug"))
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -264,7 +374,8 @@ func (h *Handler) qr(w http.ResponseWriter, r *http.Request) {
 	w.Write(img)
 }
 
-func fileName(b store.Build, ext string) string {
+// FileName names a downloaded build after its app and version.
+func FileName(b store.Build, ext string) string {
 	return fmt.Sprintf("%s-%s-%s.%s", b.Name, b.Version, b.BuildNumber, ext)
 }
 

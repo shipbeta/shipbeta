@@ -16,8 +16,14 @@ import (
 )
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "healthcheck" { // the image has no shell or curl
-		os.Exit(healthcheck())
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "healthcheck": // the image has no shell or curl
+			os.Exit(healthcheck())
+		case "openapi":
+			os.Stdout.Write(server.OpenAPI())
+			return
+		}
 	}
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)

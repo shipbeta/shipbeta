@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>{{if .Found}}Install {{.Name}}{{else}}Link not available{{end}}</title>
+<title>{{if .Found}}Install {{.Name}}{{else if .Locked}}Password needed{{else}}Link not available{{end}}</title>
 {{if .Found}}<meta property="og:title" content="Install {{.Name}} {{.Version}}">{{end}}
 <style>
 :root{--bg:#fff;--fg:#18181b;--dim:#5f5f68;--line:#e4e4e7;--btn:#18181b;--btnfg:#fff;--note:#fef3c7;--notefg:#713f12}
@@ -23,12 +23,23 @@ section{border-top:1px solid var(--line);margin-top:1.5rem;padding-top:1.25rem}
 h2{font-size:1rem;margin:0 0 .5rem}ol{margin:0;padding-left:1.25rem}
 .copy{font:inherit;font-weight:600;color:inherit;background:none;border:1px solid currentColor;border-radius:8px;padding:.45rem .8rem;margin-top:.5rem}
 .notes{white-space:pre-wrap;overflow-wrap:anywhere}
+label{display:block;font-weight:600;margin:1.5rem 0 .4rem}
+input{font:inherit;width:100%;padding:.8rem;border:1px solid var(--dim);border-radius:12px;background:var(--bg);color:var(--fg)}
+button.btn{font:inherit;font-weight:600;width:100%;border:0;cursor:pointer;margin-top:.75rem}
+.error{color:#b91c1c;margin-top:.5rem}@media(prefers-color-scheme:dark){.error{color:#fca5a5}}
 .qr{display:none;text-align:center}.qr img{width:180px;background:#fff;padding:10px;border-radius:12px}
 @media(hover:hover) and (min-width:700px){.qr{display:block}}
 </style>
 </head>
 <body><main>
-{{if not .Found}}
+{{if .Locked}}
+<h1>This link needs a password</h1>
+<p class="dim">Ask the person who sent it if you don't have it.</p>
+<form method="post"><label for="password">Password</label>
+<input id="password" name="password" type="password" autocomplete="off" required autofocus{{if .FormError}} aria-invalid="true" aria-describedby="error"{{end}}>
+{{if .FormError}}<p class="error" id="error" role="alert">{{.FormError}}</p>{{end}}
+<button class="btn">Continue</button></form>
+{{else if not .Found}}
 <h1>This link isn't available</h1>
 <p class="dim">It may have expired or been turned off. Ask the person who sent it for a new one.</p>
 {{else}}

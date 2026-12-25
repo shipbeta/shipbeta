@@ -4,5 +4,12 @@
 !cmd
 !internal
 !LICENSE
+!web
+web/node_modules
+web/dist/*
+!web/dist/.gitkeep
+web/test-results
+web/playwright-report
 **/*_test.go
 internal/testfiles
+internal/e2eserver

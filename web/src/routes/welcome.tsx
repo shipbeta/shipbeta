@@ -1,0 +1,90 @@
+import { useMutation } from "@tanstack/react-query"
+import type { FormEvent, ReactNode } from "react"
+import { Logo } from "@/components/flags"
+import { Field, FormError, formValues } from "@/components/form"
+import { Button } from "@/components/ui/button"
+import { client, queryClient, send, type Session } from "@/lib/api"
+
+function Welcome({ title, intro, children }: { title: string; intro: string; children: ReactNode }) {
+  return (
+    <main className="mx-auto grid min-h-svh w-full max-w-md content-center gap-8 px-5 py-12">
+      <div>
+        <p className="mb-8 flex items-center gap-2.5 text-lg font-semibold">
+          <Logo className="size-7" /> ShipBeta
+        </p>
+        <h1 className="version text-3xl text-balance">{title}</h1>
+        <p className="mt-2 text-pretty text-muted-foreground">{intro}</p>
+      </div>
+      {children}
+    </main>
+  )
+}
+
+const signedIn = (session: Session) => {
+  // Nothing from a previous account may remain. The session itself is replaced rather
+  // than removed, because the page on screen is watching it.
+  queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "session" })
+  queryClient.setQueryData(["session"], session)
+}
+
+export function SignIn() {
+  const signIn = useMutation({
+    mutationFn: (v: Record<string, string>) => send(client.POST("/api/v1/session", { body: { email: v.email!, password: v.password! } })),
+    onSuccess: signedIn,
+  })
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    signIn.mutate(formValues(e.currentTarget))
+  }
+  return (
+    <Welcome title="Sign in" intro="Upload builds and share them with your testers.">
+      <form onSubmit={submit} className="grid gap-4">
+        <Field label="Email" name="email" type="email" autoComplete="username" required autoFocus />
+        <Field label="Password" name="password" type="password" autoComplete="current-password" required />
+        <FormError error={signIn.error} />
+        <Button type="submit" className="h-10" disabled={signIn.isPending}>
+          Sign in
+        </Button>
+      </form>
+    </Welcome>
+  )
+}
+
+export function Setup() {
+  const setup = useMutation({
+    mutationFn: (v: Record<string, string>) =>
+      send(client.POST("/api/v1/setup", { body: { code: v.code!, organization: v.organization!, name: v.name!, email: v.email!, password: v.password! } })),
+    onSuccess: signedIn,
+  })
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    setup.mutate(formValues(e.currentTarget))
+  }
+  return (
+    <Welcome title="Set up ShipBeta" intro="Create the owner account for this server. You only do this once.">
+      <form onSubmit={submit} className="grid gap-4">
+        <Field
+          label="Setup code"
+          name="code"
+          type="password"
+          autoComplete="off"
+          required
+          autoFocus
+          hint={
+            <>
+              The value of <code className="font-medium break-all text-foreground">SHIPBETA_ADMIN_TOKEN</code> in your server's settings. It proves the server is yours.
+            </>
+          }
+        />
+        <Field label="Team or company name" name="organization" autoComplete="organization" maxLength={100} required />
+        <Field label="Your name" name="name" autoComplete="name" maxLength={100} required />
+        <Field label="Email" name="email" type="email" autoComplete="username" required />
+        <Field label="Password" name="password" type="password" autoComplete="new-password" minLength={10} maxLength={200} required hint="At least 10 characters." />
+        <FormError error={setup.error} />
+        <Button type="submit" className="h-10" disabled={setup.isPending}>
+          Create account
+        </Button>
+      </form>
+    </Welcome>
+  )
+}
