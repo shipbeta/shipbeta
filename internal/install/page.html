@@ -21,6 +21,7 @@ p{margin:.25rem 0}.dim{color:var(--dim)}
 .note{background:var(--note);color:var(--notefg);padding:.8rem 1rem;border-radius:12px;margin:1.5rem 0 1rem}
 section{border-top:1px solid var(--line);margin-top:1.5rem;padding-top:1.25rem}
 h2{font-size:1rem;margin:0 0 .5rem}ol{margin:0;padding-left:1.25rem}
+.copy{font:inherit;font-weight:600;color:inherit;background:none;border:1px solid currentColor;border-radius:8px;padding:.45rem .8rem;margin-top:.5rem}
 .notes{white-space:pre-wrap;overflow-wrap:anywhere}
 .qr{display:none;text-align:center}.qr img{width:180px;background:#fff;padding:10px;border-radius:12px}
 @media(hover:hover) and (min-width:700px){.qr{display:block}}
@@ -37,6 +38,7 @@ h2{font-size:1rem;margin:0 0 .5rem}ol{margin:0;padding-left:1.25rem}
 </div>
 {{if .Problem}}<p class="note" role="alert">{{.Problem}}</p>
 {{else}}<a class="btn" href="{{.InstallURL}}">{{if .IOS}}Install{{else}}Download APK{{end}}</a>{{end}}
+{{if and .IOS (not .Problem)}}<div class="note" id="not-safari" hidden><p>You're not using Safari. After you tap Install, this browser may show an error such as “Cannot Open Page” even if the install has started.</p><p>If the app doesn't appear on your Home Screen, open this page in Safari.</p><button class="copy" type="button" id="copy">Copy link</button></div>{{end}}
 {{if .Warning}}<p class="dim">{{.Warning}}</p>{{end}}
 <p class="dim">{{.Size}} · {{.Date}}{{if .MinOS}} · {{.MinOS}}{{end}}</p>
 <section class="qr"><h2>Install on your phone</h2><img src="{{.QRURL}}" alt="QR code for this page"><p class="dim">Scan with your phone's camera.</p></section>
@@ -46,4 +48,21 @@ h2{font-size:1rem;margin:0 0 .5rem}ol{margin:0;padding-left:1.25rem}
 {{else}}<ol><li>Open this page on your Android phone and tap Download APK. Your browser may warn that the file might be harmful. That appears for apps from outside the Play Store, so continue only if you trust the person who sent this link.</li><li>Open the downloaded file. If Android asks, allow your browser to install apps.</li><li>Tap Install. If Play Protect suggests a scan, you can scan the app, or open More details to install without scanning.</li></ol>{{end}}
 </section>{{end}}
 {{end}}
-</main></body></html>
+</main>
+{{if and .IOS (not .Problem)}}<script nonce="{{.Nonce}}">
+// Only Safari reliably opens iOS install links. Brave looks like Safari except for navigator.brave.
+(function () {
+  var ua = navigator.userAgent;
+  var ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  var other = !!navigator.brave || !/Safari\//.test(ua) || /CriOS|FxiOS|EdgiOS|OPiOS|OPT\/|OPX\/|DuckDuckGo|GSA\/|YaBrowser|Brave/.test(ua);
+  if (!ios || !other) return;
+  document.getElementById("not-safari").hidden = false;
+  var button = document.getElementById("copy");
+  button.addEventListener("click", function () {
+    navigator.clipboard.writeText(location.href).then(
+      function () { button.textContent = "Copied. Paste it into Safari."; },
+      function () { button.textContent = "Couldn't copy. Copy it from the address bar."; });
+  });
+})();
+</script>{{end}}
+</body></html>

@@ -122,6 +122,7 @@ type pageData struct {
 	IconURL, QRURL             string
 	InstallURL                 template.URL
 	Problem, Warning           string
+	Nonce                      string
 }
 
 func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
@@ -165,12 +166,13 @@ func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) render(w http.ResponseWriter, status int, d pageData) {
+	d.Nonce = rand.Text() // lets only our own script run
 	hd := w.Header()
 	hd.Set("Content-Type", "text/html; charset=utf-8")
 	hd.Set("Cache-Control", "no-store")
 	hd.Set("Referrer-Policy", "no-referrer")
 	hd.Set("X-Robots-Tag", "noindex")
-	hd.Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
+	hd.Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'nonce-"+d.Nonce+"'; base-uri 'none'; frame-ancestors 'none'")
 	w.WriteHeader(status)
 	if err := page.Execute(w, d); err != nil {
 		h.log.Error("rendering install page", "err", err)

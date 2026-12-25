@@ -233,7 +233,11 @@ func TestIOSInstallFlow(t *testing.T) {
 		t.Fatalf("build = %+v", b)
 	}
 	l := e.link(map[string]any{"buildId": b.ID})
-	_, page := e.do("GET", l.URL, "", nil)
+	pageRes, page := e.do("GET", l.URL, "", nil)
+	nonce := regexp.MustCompile(`<script nonce="([^"]+)">`).FindSubmatch(page)
+	if nonce == nil || !strings.Contains(pageRes.Header.Get("Content-Security-Policy"), "script-src 'nonce-"+string(nonce[1])+"'") {
+		t.Error("the browser check script would be blocked by the page's own security policy")
+	}
 	itms, err := url.Parse(e.installURL(page))
 	if err != nil || itms.Scheme != "itms-services" || itms.Query().Get("action") != "download-manifest" {
 		t.Fatalf("install link = %v, %v", itms, err)
