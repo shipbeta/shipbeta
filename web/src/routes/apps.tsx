@@ -15,7 +15,8 @@ export function AppsPage() {
   const apps = useQuery(appsQuery)
   const editable = canEdit(session)
   if (apps.isPending) return null
-  if (apps.error) return <p role="alert">{apps.error.message}</p>
+  // If only a refresh failed, keep showing what we have: an open dialog may hold a secret or unsaved text.
+  if (!apps.data) return <p role="alert">{apps.error?.message}</p>
   const needsHttps = session && !session.supportsIos && apps.data.some((a) => a.platform === "ios")
 
   return (

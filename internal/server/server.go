@@ -3,15 +3,20 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/shipbeta/shipbeta/internal/api"
+	"github.com/shipbeta/shipbeta/internal/auth"
 	"github.com/shipbeta/shipbeta/internal/builds"
 	"github.com/shipbeta/shipbeta/internal/config"
 	"github.com/shipbeta/shipbeta/internal/install"
@@ -89,4 +94,27 @@ func OpenAPI() []byte {
 		panic(err)
 	}
 	return append(doc, '\n')
+}
+
+// ResetPassword gives an account a new random password and signs it out everywhere.
+func ResetPassword(ctx context.Context, cfg config.Config, email string) (string, error) {
+	st, err := store.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return "", err
+	}
+	defer st.Close()
+	password := strings.ToLower(rand.Text())
+	err = st.InTx(ctx, func(_ pgx.Tx, q *store.Queries) error {
+		u, err := q.UserByEmail(ctx, email)
+		if store.IsNotFound(err) {
+			return fmt.Errorf("there is no account with the email %s", email)
+		} else if err != nil {
+			return err
+		}
+		if err := q.SetUserPassword(ctx, store.SetUserPasswordParams{ID: u.ID, PasswordHash: auth.HashPassword(password)}); err != nil {
+			return err
+		}
+		return q.DeleteOtherSessions(ctx, store.DeleteOtherSessionsParams{UserID: u.ID, TokenHash: []byte{}})
+	})
+	return password, err
 }

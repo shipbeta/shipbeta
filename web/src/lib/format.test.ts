@@ -15,6 +15,7 @@ describe("format", () => {
   it("shows recent times in words", () => {
     expect(ago("2026-12-25T11:59:50Z", now)).toBe("just now")
     expect(ago("2026-12-25T11:55:00Z", now)).toMatch(/5 minutes ago/)
+    expect(ago("2026-12-30T12:00:00Z", now)).toMatch(/in 5 days/)
     expect(ago("2026-11-01T00:00:00Z", now)).toMatch(/2026/)
   })
   it("doesn't repeat a version that equals its build number", () => {

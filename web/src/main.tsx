@@ -9,6 +9,8 @@ import { AccountPage } from "@/routes/account"
 import { AppPage } from "@/routes/app"
 import { AppsPage } from "@/routes/apps"
 import { Layout } from "@/routes/layout"
+import { TeamPage } from "@/routes/team"
+import { TokensPage } from "@/routes/tokens"
 
 const root = createRootRoute({
   component: Layout,
@@ -35,6 +37,10 @@ const router = createRouter({
       validateSearch: (s: Record<string, unknown>): { share?: string } => (typeof s.share === "string" ? { share: s.share } : {}),
     }),
     createRoute({ getParentRoute: () => root, path: "/account", component: AccountPage }),
+    createRoute({ getParentRoute: () => root, path: "/team", component: TeamPage }),
+    createRoute({ getParentRoute: () => root, path: "/tokens", component: TokensPage }),
+    // Layout shows this page itself, because it works without signing in.
+    createRoute({ getParentRoute: () => root, path: "/join", component: () => null }),
   ]),
 })
 
@@ -48,7 +54,7 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
-      <Toaster position="top-center" theme="system" />
+      <Toaster position="bottom-left" theme="system" />
     </QueryClientProvider>
   </StrictMode>,
 )

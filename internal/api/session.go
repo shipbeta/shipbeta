@@ -16,6 +16,8 @@ import (
 
 const sessionTTL = 30 * 24 * time.Hour
 
+var errTooMany = huma.Error429TooManyRequests("Too many attempts. Wait 15 minutes, then try again.")
+
 type User struct {
 	ID    uuid.UUID `json:"id"`
 	Name  string    `json:"name"`
@@ -111,7 +113,7 @@ type setupInput struct {
 func (a *API) setup(ctx context.Context, in *setupInput) (*signedInOutput, error) {
 	key := in.ip(a.Config.ClientIPHeader)
 	if !a.setupTries.Allow(key) {
-		return nil, huma.Error429TooManyRequests("Too many attempts. Wait 15 minutes, then try again.")
+		return nil, errTooMany
 	}
 	b := in.Body
 	if !a.isAdminToken(strings.TrimSpace(b.Code)) {
@@ -161,7 +163,7 @@ func (a *API) signIn(ctx context.Context, in *signInInput) (*signedInOutput, err
 	email := strings.ToLower(strings.TrimSpace(in.Body.Email))
 	key := in.ip(a.Config.ClientIPHeader) + "|" + email
 	if !a.signIns.Allow(key) || !a.accounts.Allow(email) {
-		return nil, huma.Error429TooManyRequests("Too many attempts. Wait 15 minutes, then try again.")
+		return nil, errTooMany
 	}
 	u, err := a.Store.UserByEmail(ctx, email)
 	if err != nil && !store.IsNotFound(err) {
@@ -217,7 +219,7 @@ func (a *API) changePassword(ctx context.Context, in *changePasswordInput) (*str
 	}
 	key := "password|" + c.UserID.String()
 	if !a.signIns.Allow(key) {
-		return nil, huma.Error429TooManyRequests("Too many attempts. Wait 15 minutes, then try again.")
+		return nil, errTooMany
 	}
 	if !auth.CheckPassword(c.row.User.PasswordHash, in.Body.Current) {
 		return nil, huma.Error422UnprocessableEntity("Your current password isn't right.")
