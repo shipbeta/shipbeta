@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{{if .Found}}Install {{.Name}}{{else}}Link not available{{end}}</title>
+{{if .Found}}<meta property="og:title" content="Install {{.Name}} {{.Version}}">{{end}}
+<style>
+:root{--bg:#fff;--fg:#18181b;--dim:#5f5f68;--line:#e4e4e7;--btn:#18181b;--btnfg:#fff;--note:#fef3c7;--notefg:#713f12}
+@media(prefers-color-scheme:dark){:root{--bg:#111113;--fg:#f4f4f5;--dim:#a1a1aa;--line:#2c2c31;--btn:#f4f4f5;--btnfg:#18181b;--note:#3a2a08;--notefg:#fde68a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
+main{max-width:26rem;margin:0 auto;padding:3rem 1.25rem}
+.app{display:flex;gap:1rem;align-items:center}
+.icon{width:72px;height:72px;border-radius:16px;flex:none}
+h1{font-size:1.4rem;line-height:1.25;margin:0;overflow-wrap:anywhere}
+p{margin:.25rem 0}.dim{color:var(--dim)}
+.btn{display:block;text-align:center;background:var(--btn);color:var(--btnfg);padding:.9rem;border-radius:12px;font-weight:600;text-decoration:none;margin:1.5rem 0 1rem}
+.btn:focus-visible{outline:3px solid #3b82f6;outline-offset:2px}
+.note{background:var(--note);color:var(--notefg);padding:.8rem 1rem;border-radius:12px;margin:1.5rem 0 1rem}
+section{border-top:1px solid var(--line);margin-top:1.5rem;padding-top:1.25rem}
+h2{font-size:1rem;margin:0 0 .5rem}ol{margin:0;padding-left:1.25rem}
+.notes{white-space:pre-wrap;overflow-wrap:anywhere}
+.qr{display:none;text-align:center}.qr img{width:180px;background:#fff;padding:10px;border-radius:12px}
+@media(hover:hover) and (min-width:700px){.qr{display:block}}
+</style>
+</head>
+<body><main>
+{{if not .Found}}
+<h1>This link isn't available</h1>
+<p class="dim">It may have expired or been turned off. Ask the person who sent it for a new one.</p>
+{{else}}
+<div class="app">
+{{if .HasIcon}}<img class="icon" src="{{.IconURL}}" alt="" width="72" height="72">{{end}}
+<div><h1>{{.Name}}</h1><p class="dim">Version {{.Version}} ({{.BuildNumber}})</p></div>
+</div>
+{{if .Problem}}<p class="note" role="alert">{{.Problem}}</p>
+{{else}}<a class="btn" href="{{.InstallURL}}">{{if .IOS}}Install{{else}}Download APK{{end}}</a>{{end}}
+{{if .Warning}}<p class="dim">{{.Warning}}</p>{{end}}
+<p class="dim">{{.Size}} · {{.Date}}{{if .MinOS}} · {{.MinOS}}{{end}}</p>
+<section class="qr"><h2>Install on your phone</h2><img src="{{.QRURL}}" alt="QR code for this page"><p class="dim">Scan with your phone's camera.</p></section>
+{{if .Notes}}<section><h2>What's new</h2><div class="notes">{{.Notes}}</div></section>{{end}}
+{{if not .Problem}}<section><h2>How to install</h2>
+{{if .IOS}}<ol><li>Open this page in Safari on your iPhone.</li><li>Tap Install, then confirm.</li><li>Find the app on your Home Screen. If it won't open, go to Settings › General › VPN &amp; Device Management and trust the developer.</li><li>If iOS asks for Developer Mode, turn it on in Settings › Privacy &amp; Security.</li></ol>
+{{else}}<ol><li>Open this page on your Android phone and tap Download APK. Your browser may warn that the file might be harmful. That appears for apps from outside the Play Store, so continue only if you trust the person who sent this link.</li><li>Open the downloaded file. If Android asks, allow your browser to install apps.</li><li>Tap Install. If Play Protect suggests a scan, you can scan the app, or open More details to install without scanning.</li></ol>{{end}}
+</section>{{end}}
+{{end}}
+</main></body></html>

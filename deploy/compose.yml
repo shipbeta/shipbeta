@@ -1,0 +1,27 @@
+# Copy .env.example to .env, fill it in, then: docker compose up -d
+name: shipbeta
+services:
+  app:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    restart: unless-stopped
+    ports: ["${SHIPBETA_PORT:-8090}:8090"]
+    env_file: .env
+    environment:
+      SHIPBETA_ADDR: ":8090"
+      SHIPBETA_DATABASE_URL: postgres://shipbeta:${POSTGRES_PASSWORD:?set it in .env}@db:5432/shipbeta?sslmode=disable
+    volumes: ["files:/data"]
+    depends_on: { db: { condition: service_healthy } }
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: shipbeta
+      POSTGRES_DB: shipbeta
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+    volumes: ["db:/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shipbeta"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+volumes: { files: {}, db: {} }

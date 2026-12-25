@@ -1,0 +1,100 @@
+// Package config reads server settings from environment variables.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+)
+
+// AppName is the product name in lowercase.
+const AppName = "shipbeta"
+
+type Config struct {
+	Addr           string
+	PublicURL      string // no trailing slash
+	DatabaseURL    string
+	SecretKey      []byte
+	AdminToken     string
+	MaxUploadBytes int64
+	TempDir        string
+
+	StorageDriver string // "local" or "s3"
+	StoragePath   string
+	S3            S3
+}
+
+type S3 struct {
+	Endpoint     string // empty means AWS
+	Region       string
+	Bucket       string
+	AccessKey    string
+	SecretKey    string
+	UsePathStyle bool
+}
+
+func Load() (Config, error) { return load(os.Getenv) }
+
+func load(getenv func(string) string) (Config, error) {
+	get := func(key, fallback string) string {
+		if v := strings.TrimSpace(getenv("SHIPBETA_" + key)); v != "" {
+			return v
+		}
+		return fallback
+	}
+	c := Config{
+		Addr:          get("ADDR", ":8090"),
+		PublicURL:     strings.TrimRight(get("PUBLIC_URL", "http://localhost:8090"), "/"),
+		DatabaseURL:   get("DATABASE_URL", ""),
+		SecretKey:     []byte(get("SECRET_KEY", "")),
+		AdminToken:    get("ADMIN_TOKEN", ""),
+		TempDir:       get("TEMP_DIR", os.TempDir()),
+		StorageDriver: get("STORAGE", "local"),
+		StoragePath:   get("STORAGE_PATH", "./data"),
+		S3: S3{
+			Endpoint:     get("S3_ENDPOINT", ""),
+			Region:       get("S3_REGION", "auto"),
+			Bucket:       get("S3_BUCKET", ""),
+			AccessKey:    get("S3_ACCESS_KEY", ""),
+			SecretKey:    get("S3_SECRET_KEY", ""),
+			UsePathStyle: get("S3_PATH_STYLE", "true") == "true",
+		},
+	}
+
+	var errs []error
+	mb, err := strconv.ParseInt(get("MAX_UPLOAD_MB", "2048"), 10, 64)
+	if err != nil || mb <= 0 || mb > 1<<20 {
+		errs = append(errs, errors.New("SHIPBETA_MAX_UPLOAD_MB must be between 1 and 1048576"))
+	}
+	c.MaxUploadBytes = mb << 20
+
+	if u, err := url.Parse(c.PublicURL); err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		errs = append(errs, fmt.Errorf("SHIPBETA_PUBLIC_URL is not a valid http(s) URL: %q", c.PublicURL))
+	}
+	if c.DatabaseURL == "" {
+		errs = append(errs, errors.New("SHIPBETA_DATABASE_URL is required"))
+	}
+	if len(c.SecretKey) < 32 {
+		errs = append(errs, errors.New("SHIPBETA_SECRET_KEY must be at least 32 characters (try: openssl rand -hex 32)"))
+	}
+	if len(c.AdminToken) < 24 {
+		errs = append(errs, errors.New("SHIPBETA_ADMIN_TOKEN must be at least 24 characters (try: openssl rand -hex 24)"))
+	}
+	switch c.StorageDriver {
+	case "local":
+	case "s3":
+		if c.S3.Bucket == "" || c.S3.AccessKey == "" || c.S3.SecretKey == "" {
+			errs = append(errs, errors.New("S3 storage needs SHIPBETA_S3_BUCKET, SHIPBETA_S3_ACCESS_KEY and SHIPBETA_S3_SECRET_KEY"))
+		}
+	default:
+		errs = append(errs, fmt.Errorf("SHIPBETA_STORAGE must be \"local\" or \"s3\", got %q", c.StorageDriver))
+	}
+	return c, errors.Join(errs...)
+}
+
+// SupportsIOS reports whether iPhones can install from PublicURL. iOS only
+// loads install manifests over HTTPS.
+func (c Config) SupportsIOS() bool { return strings.HasPrefix(c.PublicURL, "https://") }
