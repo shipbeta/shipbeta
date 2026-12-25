@@ -32,6 +32,9 @@ type Config struct {
 	S3            S3
 
 	Mail mail.Config
+	// PEM files that sign the profile for registering an iPhone. Optional.
+	ProfileCert, ProfileKey string
+	SourceURL               string // where users of this server find its source code
 	// DeviceCA replaces Apple's certificate in tests. It can't be set from outside.
 	DeviceCA *x509.Certificate
 }
@@ -63,6 +66,9 @@ func load(getenv func(string) string) (Config, error) {
 		TempDir:        get("TEMP_DIR", os.TempDir()),
 		ClientIPHeader: get("CLIENT_IP_HEADER", ""),
 		StorageDriver:  get("STORAGE", "local"),
+		ProfileCert:    get("PROFILE_CERT", ""),
+		ProfileKey:     get("PROFILE_KEY", ""),
+		SourceURL:      get("SOURCE_URL", "https://github.com/shipbeta/shipbeta"),
 		StoragePath:    get("STORAGE_PATH", "./data"),
 		S3: S3{
 			Endpoint:     get("S3_ENDPOINT", ""),
@@ -102,6 +108,12 @@ func load(getenv func(string) string) (Config, error) {
 		if _, _, err := mail.ParseAddress(c.Mail.From); err != nil {
 			errs = append(errs, errors.New("SHIPBETA_SMTP_FROM must be the address emails come from, such as ShipBeta <builds@example.com>"))
 		}
+	}
+	if (c.ProfileCert == "") != (c.ProfileKey == "") {
+		errs = append(errs, errors.New("set both SHIPBETA_PROFILE_CERT and SHIPBETA_PROFILE_KEY, or neither"))
+	}
+	if u, err := url.Parse(c.SourceURL); err != nil || u.Host == "" || u.Scheme != "https" && u.Scheme != "http" {
+		errs = append(errs, fmt.Errorf("SHIPBETA_SOURCE_URL is not a valid URL: %q", c.SourceURL))
 	}
 	if len(c.AdminToken) < 24 {
 		errs = append(errs, errors.New("SHIPBETA_ADMIN_TOKEN must be at least 24 characters (try: openssl rand -hex 24)"))

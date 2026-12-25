@@ -243,6 +243,17 @@ func (q *Queries) CountInstalls(ctx context.Context, arg CountInstallsParams) ([
 	return items, nil
 }
 
+const countOpenUploads = `-- name: CountOpenUploads :one
+SELECT count(*) FROM uploads WHERE org_id = $1 AND status = 'open' AND expires_at > now()
+`
+
+func (q *Queries) CountOpenUploads(ctx context.Context, orgID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countOpenUploads, orgID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countOwners = `-- name: CountOwners :one
 SELECT count(*) FROM memberships WHERE org_id = $1 AND role = 'owner'
 `
@@ -489,7 +500,7 @@ func (q *Queries) CreateMembership(ctx context.Context, arg CreateMembershipPara
 }
 
 const createOrganization = `-- name: CreateOrganization :one
-INSERT INTO organizations (id, name) VALUES ($1, $2) RETURNING id, name, created_at
+INSERT INTO organizations (id, name) VALUES ($1, $2) RETURNING id, name, created_at, install_note
 `
 
 type CreateOrganizationParams struct {
@@ -500,29 +511,43 @@ type CreateOrganizationParams struct {
 func (q *Queries) CreateOrganization(ctx context.Context, arg CreateOrganizationParams) (Organization, error) {
 	row := q.db.QueryRow(ctx, createOrganization, arg.ID, arg.Name)
 	var i Organization
-	err := row.Scan(&i.ID, &i.Name, &i.CreatedAt)
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.CreatedAt,
+		&i.InstallNote,
+	)
 	return i, err
 }
 
-const createSession = `-- name: CreateSession :exec
-INSERT INTO sessions (token_hash, user_id, org_id, expires_at) VALUES ($1, $2, $3, $4)
+const createSession = `-- name: CreateSession :execrows
+INSERT INTO sessions (token_hash, user_id, org_id, expires_at)
+SELECT $1, u.id, $2, $3 FROM users u
+WHERE u.id = $4 AND u.password_hash = $5 FOR SHARE
 `
 
 type CreateSessionParams struct {
-	TokenHash []byte
-	UserID    uuid.UUID
-	OrgID     uuid.UUID
-	ExpiresAt time.Time
+	TokenHash    []byte
+	OrgID        uuid.UUID
+	ExpiresAt    time.Time
+	UserID       uuid.UUID
+	PasswordHash string
 }
 
-func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) error {
-	_, err := q.db.Exec(ctx, createSession,
+// Only if the password is still the one that was checked. The lock makes this
+// wait for a password change that is being saved.
+func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, createSession,
 		arg.TokenHash,
-		arg.UserID,
 		arg.OrgID,
 		arg.ExpiresAt,
+		arg.UserID,
+		arg.PasswordHash,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const createUpload = `-- name: CreateUpload :one
@@ -575,7 +600,7 @@ func (q *Queries) CreateUpload(ctx context.Context, arg CreateUploadParams) (Upl
 }
 
 const createUser = `-- name: CreateUser :one
-INSERT INTO users (id, email, name, password_hash) VALUES ($1, $2, $3, $4) RETURNING id, email, name, password_hash, created_at
+INSERT INTO users (id, email, name, password_hash) VALUES ($1, $2, $3, $4) RETURNING id, email, name, password_hash, created_at, reset_version
 `
 
 type CreateUserParams struct {
@@ -599,6 +624,7 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.Name,
 		&i.PasswordHash,
 		&i.CreatedAt,
+		&i.ResetVersion,
 	)
 	return i, err
 }
@@ -913,7 +939,7 @@ func (q *Queries) DeviceCoverage(ctx context.Context, arg DeviceCoverageParams) 
 }
 
 const deviceLinkBySlug = `-- name: DeviceLinkBySlug :one
-SELECT organizations.id, organizations.name, organizations.created_at FROM device_links JOIN organizations ON organizations.id = device_links.org_id
+SELECT organizations.id, organizations.name, organizations.created_at, organizations.install_note FROM device_links JOIN organizations ON organizations.id = device_links.org_id
 WHERE device_links.slug = $1
 `
 
@@ -921,7 +947,12 @@ WHERE device_links.slug = $1
 func (q *Queries) DeviceLinkBySlug(ctx context.Context, slug string) (Organization, error) {
 	row := q.db.QueryRow(ctx, deviceLinkBySlug, slug)
 	var i Organization
-	err := row.Scan(&i.ID, &i.Name, &i.CreatedAt)
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.CreatedAt,
+		&i.InstallNote,
+	)
 	return i, err
 }
 
@@ -1032,15 +1063,41 @@ func (q *Queries) FirstMembership(ctx context.Context, userID uuid.UUID) (Member
 
 const firstOrganization = `-- name: FirstOrganization :one
 
-SELECT id, name, created_at FROM organizations ORDER BY created_at, id LIMIT 1
+SELECT id, name, created_at, install_note FROM organizations ORDER BY created_at, id LIMIT 1
 `
 
 // Every query on tenant data takes org_id. The exceptions say why.
 func (q *Queries) FirstOrganization(ctx context.Context) (Organization, error) {
 	row := q.db.QueryRow(ctx, firstOrganization)
 	var i Organization
-	err := row.Scan(&i.ID, &i.Name, &i.CreatedAt)
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.CreatedAt,
+		&i.InstallNote,
+	)
 	return i, err
+}
+
+const forgetBuildEmail = `-- name: ForgetBuildEmail :exec
+DELETE FROM build_emails WHERE link_id = $1 AND build_id = $2 AND tester_id = $3 AND org_id = $4
+`
+
+type ForgetBuildEmailParams struct {
+	LinkID   uuid.UUID
+	BuildID  uuid.UUID
+	TesterID uuid.UUID
+	OrgID    uuid.UUID
+}
+
+func (q *Queries) ForgetBuildEmail(ctx context.Context, arg ForgetBuildEmailParams) error {
+	_, err := q.db.Exec(ctx, forgetBuildEmail,
+		arg.LinkID,
+		arg.BuildID,
+		arg.TesterID,
+		arg.OrgID,
+	)
+	return err
 }
 
 const getApp = `-- name: GetApp :one
@@ -1193,13 +1250,18 @@ func (q *Queries) GetLink(ctx context.Context, arg GetLinkParams) (ShareLink, er
 }
 
 const getOrganization = `-- name: GetOrganization :one
-SELECT id, name, created_at FROM organizations WHERE id = $1
+SELECT id, name, created_at, install_note FROM organizations WHERE id = $1
 `
 
 func (q *Queries) GetOrganization(ctx context.Context, id uuid.UUID) (Organization, error) {
 	row := q.db.QueryRow(ctx, getOrganization, id)
 	var i Organization
-	err := row.Scan(&i.ID, &i.Name, &i.CreatedAt)
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.CreatedAt,
+		&i.InstallNote,
+	)
 	return i, err
 }
 
@@ -1268,7 +1330,7 @@ func (q *Queries) HasOptedOut(ctx context.Context, arg HasOptedOutParams) (bool,
 }
 
 const inviteByToken = `-- name: InviteByToken :one
-SELECT invites.id, invites.org_id, invites.token_hash, invites.label, invites.role, invites.created_by, invites.created_at, invites.expires_at, organizations.id, organizations.name, organizations.created_at
+SELECT invites.id, invites.org_id, invites.token_hash, invites.label, invites.role, invites.created_by, invites.created_at, invites.expires_at, organizations.id, organizations.name, organizations.created_at, organizations.install_note
 FROM invites JOIN organizations ON organizations.id = invites.org_id
 WHERE invites.token_hash = $1 AND invites.expires_at > now()
 `
@@ -1294,6 +1356,7 @@ func (q *Queries) InviteByToken(ctx context.Context, tokenHash []byte) (InviteBy
 		&i.Organization.ID,
 		&i.Organization.Name,
 		&i.Organization.CreatedAt,
+		&i.Organization.InstallNote,
 	)
 	return i, err
 }
@@ -1727,7 +1790,7 @@ func (q *Queries) ListLinks(ctx context.Context, arg ListLinksParams) ([]ShareLi
 }
 
 const listMembers = `-- name: ListMembers :many
-SELECT users.id, users.email, users.name, users.password_hash, users.created_at, m.role, m.created_at AS joined_at,
+SELECT users.id, users.email, users.name, users.password_hash, users.created_at, users.reset_version, m.role, m.created_at AS joined_at,
     (SELECT count(*) FROM api_tokens t WHERE t.org_id = m.org_id AND t.created_by = m.user_id) AS token_count
 FROM memberships m JOIN users ON users.id = m.user_id
 WHERE m.org_id = $1 ORDER BY m.created_at, users.id
@@ -1755,6 +1818,7 @@ func (q *Queries) ListMembers(ctx context.Context, orgID uuid.UUID) ([]ListMembe
 			&i.User.Name,
 			&i.User.PasswordHash,
 			&i.User.CreatedAt,
+			&i.User.ResetVersion,
 			&i.Role,
 			&i.JoinedAt,
 			&i.TokenCount,
@@ -1787,6 +1851,30 @@ SELECT pg_advisory_xact_lock(7305001)
 func (q *Queries) LockSetup(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, lockSetup)
 	return err
+}
+
+const logBuildEmail = `-- name: LogBuildEmail :execrows
+INSERT INTO build_emails (org_id, link_id, build_id, tester_id) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING
+`
+
+type LogBuildEmailParams struct {
+	OrgID    uuid.UUID
+	LinkID   uuid.UUID
+	BuildID  uuid.UUID
+	TesterID uuid.UUID
+}
+
+func (q *Queries) LogBuildEmail(ctx context.Context, arg LogBuildEmailParams) (int64, error) {
+	result, err := q.db.Exec(ctx, logBuildEmail,
+		arg.OrgID,
+		arg.LinkID,
+		arg.BuildID,
+		arg.TesterID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const markBuildFailed = `-- name: MarkBuildFailed :exec
@@ -2014,6 +2102,7 @@ type ReplaceUserPasswordParams struct {
 	OldHash      string
 }
 
+// Only if the password is still the one that was checked.
 func (q *Queries) ReplaceUserPassword(ctx context.Context, arg ReplaceUserPasswordParams) (int64, error) {
 	result, err := q.db.Exec(ctx, replaceUserPassword, arg.ID, arg.PasswordHash, arg.OldHash)
 	if err != nil {
@@ -2040,7 +2129,7 @@ func (q *Queries) RevokeLink(ctx context.Context, arg RevokeLinkParams) (int64, 
 }
 
 const sessionByToken = `-- name: SessionByToken :one
-SELECT users.id, users.email, users.name, users.password_hash, users.created_at, organizations.id, organizations.name, organizations.created_at, m.role
+SELECT users.id, users.email, users.name, users.password_hash, users.created_at, users.reset_version, organizations.id, organizations.name, organizations.created_at, organizations.install_note, m.role
 FROM sessions s
 JOIN users ON users.id = s.user_id
 JOIN organizations ON organizations.id = s.org_id
@@ -2063,9 +2152,11 @@ func (q *Queries) SessionByToken(ctx context.Context, tokenHash []byte) (Session
 		&i.User.Name,
 		&i.User.PasswordHash,
 		&i.User.CreatedAt,
+		&i.User.ResetVersion,
 		&i.Organization.ID,
 		&i.Organization.Name,
 		&i.Organization.CreatedAt,
+		&i.Organization.InstallNote,
 		&i.Role,
 	)
 	return i, err
@@ -2119,7 +2210,7 @@ func (q *Queries) SetUploadStatus(ctx context.Context, arg SetUploadStatusParams
 }
 
 const setUserPassword = `-- name: SetUserPassword :exec
-UPDATE users SET password_hash = $2 WHERE id = $1
+UPDATE users SET password_hash = $2, reset_version = reset_version + 1 WHERE id = $1
 `
 
 type SetUserPasswordParams struct {
@@ -2127,6 +2218,7 @@ type SetUserPasswordParams struct {
 	PasswordHash string
 }
 
+// Also ends reset links that were emailed before.
 func (q *Queries) SetUserPassword(ctx context.Context, arg SetUserPasswordParams) error {
 	_, err := q.db.Exec(ctx, setUserPassword, arg.ID, arg.PasswordHash)
 	return err
@@ -2232,29 +2324,30 @@ func (q *Queries) UpdateBuildNotes(ctx context.Context, arg UpdateBuildNotesPara
 }
 
 const updateLink = `-- name: UpdateLink :one
-UPDATE share_links SET name = $3, password_hash = $4, expires_at = $5, install_limit = $6, notify = $7
-WHERE org_id = $1 AND id = $2 AND revoked_at IS NULL RETURNING id, org_id, slug, app_id, build_id, expires_at, revoked_at, created_at, name, password_hash, install_limit, install_count, created_by, group_id, notify
+UPDATE share_links SET name = $1, password_hash = coalesce($2, password_hash),
+    expires_at = $3, install_limit = $4, notify = $5
+WHERE org_id = $6 AND id = $7 AND revoked_at IS NULL RETURNING id, org_id, slug, app_id, build_id, expires_at, revoked_at, created_at, name, password_hash, install_limit, install_count, created_by, group_id, notify
 `
 
 type UpdateLinkParams struct {
-	OrgID        uuid.UUID
-	ID           uuid.UUID
 	Name         string
-	PasswordHash string
+	PasswordHash *string
 	ExpiresAt    *time.Time
 	InstallLimit *int32
 	Notify       bool
+	OrgID        uuid.UUID
+	ID           uuid.UUID
 }
 
 func (q *Queries) UpdateLink(ctx context.Context, arg UpdateLinkParams) (ShareLink, error) {
 	row := q.db.QueryRow(ctx, updateLink,
-		arg.OrgID,
-		arg.ID,
 		arg.Name,
 		arg.PasswordHash,
 		arg.ExpiresAt,
 		arg.InstallLimit,
 		arg.Notify,
+		arg.OrgID,
+		arg.ID,
 	)
 	var i ShareLink
 	err := row.Scan(
@@ -2275,6 +2368,21 @@ func (q *Queries) UpdateLink(ctx context.Context, arg UpdateLinkParams) (ShareLi
 		&i.Notify,
 	)
 	return i, err
+}
+
+const updateOrganization = `-- name: UpdateOrganization :exec
+UPDATE organizations SET name = $2, install_note = coalesce($3, install_note) WHERE id = $1
+`
+
+type UpdateOrganizationParams struct {
+	ID          uuid.UUID
+	Name        string
+	InstallNote *string
+}
+
+func (q *Queries) UpdateOrganization(ctx context.Context, arg UpdateOrganizationParams) error {
+	_, err := q.db.Exec(ctx, updateOrganization, arg.ID, arg.Name, arg.InstallNote)
+	return err
 }
 
 const upsertApp = `-- name: UpsertApp :one
@@ -2401,8 +2509,26 @@ func (q *Queries) UseInvite(ctx context.Context, tokenHash []byte) (Invite, erro
 	return i, err
 }
 
+const useResetLink = `-- name: UseResetLink :execrows
+UPDATE users SET password_hash = $2, reset_version = reset_version + 1 WHERE id = $1 AND reset_version = $3
+`
+
+type UseResetLinkParams struct {
+	ID           uuid.UUID
+	PasswordHash string
+	ResetVersion int32
+}
+
+func (q *Queries) UseResetLink(ctx context.Context, arg UseResetLinkParams) (int64, error) {
+	result, err := q.db.Exec(ctx, useResetLink, arg.ID, arg.PasswordHash, arg.ResetVersion)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const userByEmail = `-- name: UserByEmail :one
-SELECT id, email, name, password_hash, created_at FROM users WHERE lower(email) = lower($1::text)
+SELECT id, email, name, password_hash, created_at, reset_version FROM users WHERE lower(email) = lower($1::text)
 `
 
 func (q *Queries) UserByEmail(ctx context.Context, email string) (User, error) {
@@ -2414,12 +2540,13 @@ func (q *Queries) UserByEmail(ctx context.Context, email string) (User, error) {
 		&i.Name,
 		&i.PasswordHash,
 		&i.CreatedAt,
+		&i.ResetVersion,
 	)
 	return i, err
 }
 
 const userByID = `-- name: UserByID :one
-SELECT id, email, name, password_hash, created_at FROM users WHERE id = $1
+SELECT id, email, name, password_hash, created_at, reset_version FROM users WHERE id = $1
 `
 
 func (q *Queries) UserByID(ctx context.Context, id uuid.UUID) (User, error) {
@@ -2431,6 +2558,7 @@ func (q *Queries) UserByID(ctx context.Context, id uuid.UUID) (User, error) {
 		&i.Name,
 		&i.PasswordHash,
 		&i.CreatedAt,
+		&i.ResetVersion,
 	)
 	return i, err
 }

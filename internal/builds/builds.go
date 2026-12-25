@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/google/uuid"
@@ -18,12 +19,15 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/shipbeta/shipbeta/internal/notify"
-	"github.com/shipbeta/shipbeta/internal/parser"
+	"github.com/shipbeta/shipbeta/internal/sandbox"
 	"github.com/shipbeta/shipbeta/internal/storage"
 	"github.com/shipbeta/shipbeta/internal/store"
 )
 
-const uploadTTL = 24 * time.Hour
+const (
+	uploadTTL      = 24 * time.Hour
+	maxOpenUploads = 200 // for each organization
+)
 
 // Error is safe to show to API clients.
 type Error struct{ Msg string }
@@ -39,12 +43,18 @@ type Service struct {
 	MaxBytes int64
 	Log      *slog.Logger
 	Notify   *notify.Service
+	// Reader is this program, which reads uploads in a process of its own.
+	Reader string
 
 	jobs *river.Client[pgx.Tx]
 }
 
 func New(st *store.Store, files storage.Storage, tempDir string, maxBytes int64, emails *notify.Service, log *slog.Logger) (*Service, error) {
-	s := &Service{Notify: emails, Store: st, Storage: files, TempDir: tempDir, MaxBytes: maxBytes, Log: log}
+	reader, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	s := &Service{Notify: emails, Reader: reader, Store: st, Storage: files, TempDir: tempDir, MaxBytes: maxBytes, Log: log}
 	jobs, err := newJobs(s)
 	if err != nil {
 		return nil, err
@@ -57,6 +67,18 @@ type UploadPart struct {
 	Number int32
 	Size   int64
 	URL    string
+}
+
+// removeOldTempFiles clears what a crash left behind.
+func (s *Service) removeOldTempFiles() {
+	for _, pattern := range []string{"shipbeta-upload-*", "shipbeta-build-*"} {
+		files, _ := filepath.Glob(filepath.Join(s.TempDir, pattern))
+		for _, f := range files {
+			if fi, err := os.Stat(f); err == nil && time.Since(fi.ModTime()) > time.Hour {
+				os.Remove(f)
+			}
+		}
+	}
 }
 
 func (s *Service) checkSize(size int64) error {
@@ -75,6 +97,11 @@ func iconKey(org, id uuid.UUID) string { return fmt.Sprintf("orgs/%s/builds/%s/i
 func (s *Service) StartUpload(ctx context.Context, org uuid.UUID, user *uuid.UUID, fileName, notes string, size int64) (store.Upload, []UploadPart, error) {
 	if err := s.checkSize(size); err != nil {
 		return store.Upload{}, nil, err
+	}
+	if n, err := s.Store.CountOpenUploads(ctx, org); err != nil {
+		return store.Upload{}, nil, err
+	} else if n >= maxOpenUploads {
+		return store.Upload{}, nil, &Error{"There are too many unfinished uploads. Wait for them to finish, or cancel some."}
 	}
 	id := store.NewID() // becomes the build ID too
 	key := fileKey(org, id)
@@ -256,7 +283,7 @@ func (s *Service) process(ctx context.Context, b store.Build) error {
 	if err != nil {
 		return err
 	}
-	info, err := parser.ParseFile(ctx, tmp.Name())
+	info, err := sandbox.Read(ctx, s.Reader, tmp.Name())
 	if err != nil {
 		return err
 	}

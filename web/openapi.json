@@ -317,7 +317,7 @@
             "type": "boolean"
           },
           "password": {
-            "description": "At least 4 characters, or empty to remove the password. When changing a link, leave it out to keep the current one.",
+            "description": "At least 8 characters, or empty to remove the password. When changing a link, leave it out to keep the current one.",
             "maxLength": 100,
             "type": "string"
           }
@@ -780,7 +780,7 @@
             "type": "boolean"
           },
           "password": {
-            "description": "At least 4 characters, or empty to remove the password. When changing a link, leave it out to keep the current one.",
+            "description": "At least 8 characters, or empty to remove the password. When changing a link, leave it out to keep the current one.",
             "maxLength": 100,
             "type": "string"
           }
@@ -867,6 +867,11 @@
       "RenameInputBody": {
         "additionalProperties": false,
         "properties": {
+          "installNote": {
+            "description": "Shown to testers on every install page. Leave out to keep the current one.",
+            "maxLength": 2000,
+            "type": "string"
+          },
           "name": {
             "maxLength": 100,
             "minLength": 1,
@@ -951,6 +956,10 @@
             "description": "True when the server can send email",
             "type": "boolean"
           },
+          "installNote": {
+            "description": "Shown to testers on every install page",
+            "type": "string"
+          },
           "maxUploadBytes": {
             "format": "int64",
             "type": "integer"
@@ -971,6 +980,10 @@
             "description": "True until the first account exists",
             "type": "boolean"
           },
+          "sourceUrl": {
+            "description": "Where to get the source code of this server",
+            "type": "string"
+          },
           "supportsIos": {
             "description": "False when the public address isn't HTTPS, so iPhones can't install",
             "type": "boolean"
@@ -978,11 +991,16 @@
           "user": {
             "$ref": "#/components/schemas/User",
             "description": "Left out when signed out"
+          },
+          "version": {
+            "description": "The version of ShipBeta, for people who are signed in",
+            "type": "string"
           }
         },
         "required": [
           "setupNeeded",
           "supportsIos",
+          "sourceUrl",
           "canEmail",
           "maxUploadBytes"
         ],
@@ -2699,7 +2717,7 @@
     "/api/v1/organization": {
       "put": {
         "description": "Needs at least the admin role.",
-        "operationId": "rename-organization",
+        "operationId": "update-organization",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2733,7 +2751,7 @@
             "session": []
           }
         ],
-        "summary": "Rename the organization"
+        "summary": "Change the organization's name and its note for testers"
       }
     },
     "/api/v1/password-reset": {

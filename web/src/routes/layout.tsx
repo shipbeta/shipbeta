@@ -73,6 +73,12 @@ export function Layout() {
                   API reference
                 </a>
               </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <a href={session.data.sourceUrl} target="_blank" rel="noreferrer">
+                  Source code
+                </a>
+              </DropdownMenuItem>
+              <DropdownMenuLabel className="font-normal text-muted-foreground">ShipBeta {session.data.version}</DropdownMenuLabel>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={signOut}>Sign out</DropdownMenuItem>
             </DropdownMenuContent>

@@ -82,7 +82,8 @@ func userErr(format string, a ...any) error { return &Error{fmt.Sprintf(format, 
 const (
 	maxEntries   = 200_000
 	maxEntrySize = 64 << 20 // for any single file read into memory
-	parseTimeout = 60 * time.Second
+	parseTimeout = 30 * time.Second
+	maxDevices   = 2000 // Apple allows 100 of each kind a year
 )
 
 // ParseFile detects the platform from the contents, not the file name.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -64,8 +65,24 @@ func linkIn(t *testing.T, m testfiles.Mail) string {
 	return ""
 }
 
-func (b browser) open(link string) (string, string) { // follows redirects, returns the final address and page
+// open follows redirects and returns the final address and page. Like the script
+// on the page, it posts the part of an emailed link that comes after "#".
+func (b browser) open(link string) (string, string) {
 	b.Helper()
+	if address, token, ok := strings.Cut(link, "#t="); ok {
+		res, err := b.client.PostForm(address, url.Values{"token": {token}})
+		if err != nil {
+			b.Fatal(err)
+		}
+		defer res.Body.Close()
+		to, err := res.Location()
+		if err != nil {
+			var buf bytes.Buffer
+			buf.ReadFrom(res.Body)
+			return address, buf.String()
+		}
+		link = to.String()
+	}
 	for range 5 {
 		req, _ := http.NewRequest("GET", link, nil)
 		res, err := b.client.Do(req)
@@ -163,8 +180,7 @@ func TestGroupLinkIsOnlyForItsTesters(t *testing.T) {
 }
 
 func stripNonce(s string) string {
-	i := strings.Index(s, "<main>")
-	return s[i:]
+	return regexp.MustCompile(`nonce="[^"]*"`).ReplaceAllString(s, "")
 }
 
 func TestNewBuildEmails(t *testing.T) {
@@ -519,10 +535,10 @@ func TestExpiredEmailLinkForSignedInTester(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, p := ben.open(l.URL + "?t=" + expired); !installHref.MatchString(p) {
+	if _, p := ben.open(l.URL + "#t=" + expired); !installHref.MatchString(p) {
 		t.Errorf("a signed-in tester has to sign in again:\n%s", p)
 	}
-	if _, p := e.browser().open(l.URL + "?t=" + expired); !strings.Contains(p, "has expired") || installHref.MatchString(p) {
+	if _, p := e.browser().open(l.URL + "#t=" + expired); !strings.Contains(p, "has expired") || installHref.MatchString(p) {
 		t.Errorf("an expired link opened the page:\n%s", p)
 	}
 }

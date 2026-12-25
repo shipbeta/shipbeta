@@ -15,26 +15,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"golang.org/x/term"
+
+	"github.com/shipbeta/shipbeta/internal/version"
 )
-
-// Version is set when a release is built.
-var Version = ""
-
-func version() string {
-	if Version != "" {
-		return Version
-	}
-	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
-		return info.Main.Version
-	}
-	return "development"
-}
 
 // Env is everything the tool takes from its surroundings.
 type Env struct {
@@ -145,7 +133,7 @@ func Run(ctx context.Context, env Env, args []string) int {
 		fmt.Fprint(env.Out, usage)
 		return 0
 	case "version", "--version":
-		fmt.Fprintln(env.Out, version())
+		fmt.Fprintln(env.Out, version.String())
 		return 0
 	}
 	name, rest := args[0], args[1:]

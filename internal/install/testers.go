@@ -54,44 +54,39 @@ func (h *Handler) signedInTester(r *http.Request, link store.ShareLink) (store.T
 	return t, err
 }
 
-// arrivedFromEmail signs in someone who followed the link in an email, then
-// sends them to the clean address, so the token doesn't stay in the browser.
-func (h *Handler) arrivedFromEmail(w http.ResponseWriter, r *http.Request) bool {
-	token := r.URL.Query().Get("t")
-	if token == "" {
-		return false
-	}
+// arrivedFromEmail signs in someone who followed the link in an email. The token
+// comes after "#" in that link, and a script on the page posts it here, so it
+// never shows up in the logs of a server or proxy.
+func (h *Handler) arrivedFromEmail(w http.ResponseWriter, r *http.Request) {
 	link, err := h.store.ActiveLinkBySlug(r.Context(), chi.URLParam(r, "slug"))
 	if err != nil {
 		h.renderError(w, goneIfMissing(err))
-		return true
+		return
 	}
 	var who access.Tester
-	err = h.access.TesterLogin.Verify(token, &who)
+	err = h.access.TesterLogin.Verify(r.PostFormValue("token"), &who)
 	if errors.Is(err, signing.ErrExpired) && link.GroupID != nil {
 		// Old emails keep working in a browser that is still signed in.
-		if _, serr := h.signedInTester(r, link); serr == nil {
+		if _, err := h.signedInTester(r, link); err == nil {
 			http.Redirect(w, r, "/i/"+link.Slug, http.StatusSeeOther)
-			return true
-		} else if !errors.Is(serr, errNoTester) {
-			h.renderError(w, serr)
-			return true
+			return
+		} else if !errors.Is(err, errNoTester) {
+			h.renderError(w, err)
+			return
 		}
 		h.render(w, http.StatusOK, pageData{SignIn: true, FormError: "That link has expired. Enter your email to get a new one."})
-		return true
+		return
 	}
 	if err == nil && who.Link == link.ID {
 		value, err := h.access.TesterCookie.Sign(access.Tester{ID: who.ID}, access.CookieTTL)
 		if err != nil {
 			h.renderError(w, err)
-			return true
+			return
 		}
 		http.SetCookie(w, h.cookie(testerCookie, value, "/i/"))
 	}
-	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, "/i/"+link.Slug, http.StatusSeeOther)
-	return true
 }
 
 // requestSignIn emails a sign-in link. The answer never reveals who is on the list.
@@ -114,13 +109,11 @@ func (h *Handler) requestSignIn(w http.ResponseWriter, r *http.Request) {
 		h.render(w, http.StatusTooManyRequests, pageData{SignIn: true, FormError: "Too many attempts. Wait 15 minutes, then try again."})
 		return
 	}
-	t, err := h.store.GroupTesterByEmail(r.Context(), store.GroupTesterByEmailParams{OrgID: link.OrgID, GroupID: *link.GroupID, Email: email})
-	if err == nil && h.emails.Enabled() && h.signIns.Allow(t.ID.String()) {
-		err = h.emails.SignIn(r.Context(), link, t.ID)
-	}
-	if err != nil && !store.IsNotFound(err) {
-		h.renderError(w, err)
-		return
+	if h.emails.Enabled() && h.signIns.Allow(link.ID.String()+"|"+strings.ToLower(email)) {
+		if err := h.emails.SignIn(r.Context(), link, email); err != nil {
+			h.renderError(w, err)
+			return
+		}
 	}
 	h.render(w, http.StatusOK, pageData{Sent: true, Email: email})
 }

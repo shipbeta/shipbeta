@@ -47,8 +47,8 @@ func (o linkOptions) body(a *app, now time.Time) (map[string]any, error) {
 		o.password = a.Getenv("SHIPBETA_LINK_PASSWORD")
 	}
 	if o.password != "" {
-		if len(o.password) < 4 {
-			return nil, usageError{"Use a password with at least 4 characters."}
+		if len(o.password) < 8 {
+			return nil, usageError{"Use a password with at least 8 characters."}
 		} else if utf8.RuneCountInString(o.password) > 100 {
 			return nil, usageError{"Use a password with at most 100 characters."}
 		}
@@ -165,7 +165,7 @@ func upload(ctx context.Context, a *app, args []string) error {
 		if a.json {
 			return a.printJSON(map[string]any{"build": b})
 		}
-		fmt.Fprintln(a.Out, b.ID)
+		fmt.Fprintln(a.Out, clean(b.ID))
 		return nil
 	}
 	l, err := c.createLink(ctx, b.ID, body)
@@ -206,8 +206,14 @@ func (a *app) progress(name string, total int64) func(int64) {
 
 func (c *client) createLink(ctx context.Context, build string, body map[string]any) (l Link, err error) {
 	body["buildId"] = build
-	err = c.call(ctx, "POST", "/api/v1/links", body, &l)
-	return l, err
+	if err = c.call(ctx, "POST", "/api/v1/links", body, &l); err != nil {
+		return l, err
+	}
+	// The link is printed as it is, so it must really be one.
+	if u, err := url.Parse(l.URL); err != nil || u.Host == "" || u.Scheme != "https" && u.Scheme != "http" || clean(l.URL) != l.URL {
+		return l, errors.New("the server answered with something that isn't a link")
+	}
+	return l, nil
 }
 
 func createLink(ctx context.Context, a *app, args []string) error {

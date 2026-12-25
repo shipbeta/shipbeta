@@ -16,6 +16,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/shipbeta/shipbeta/internal/version"
 )
 
 type client struct {
@@ -135,7 +137,7 @@ func (c *client) callUntil(ctx context.Context, method, path string, in, out any
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "shipbeta-cli/"+version()+" ("+runtime.GOOS+")")
+	req.Header.Set("User-Agent", "shipbeta-cli/"+version.String()+" ("+runtime.GOOS+")")
 	// Following a redirect would turn a POST into a GET, and could hide that
 	// every request sends the token over plain HTTP first.
 	direct := *c.http

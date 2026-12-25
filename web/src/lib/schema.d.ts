@@ -511,10 +511,10 @@ export interface paths {
         };
         get?: never;
         /**
-         * Rename the organization
+         * Change the organization's name and its note for testers
          * @description Needs at least the admin role.
          */
-        put: operations["rename-organization"];
+        put: operations["update-organization"];
         post?: never;
         delete?: never;
         options?: never;
@@ -821,7 +821,7 @@ export interface components {
             name?: string;
             /** @description Email the group: now, and for every new build if the link follows the latest one */
             notify?: boolean;
-            /** @description At least 4 characters, or empty to remove the password. When changing a link, leave it out to keep the current one. */
+            /** @description At least 8 characters, or empty to remove the password. When changing a link, leave it out to keep the current one. */
             password?: string;
         };
         CreateTokenInputBody: {
@@ -993,7 +993,7 @@ export interface components {
             name?: string;
             /** @description Email the group: now, and for every new build if the link follows the latest one */
             notify?: boolean;
-            /** @description At least 4 characters, or empty to remove the password. When changing a link, leave it out to keep the current one. */
+            /** @description At least 8 characters, or empty to remove the password. When changing a link, leave it out to keep the current one. */
             password?: string;
         };
         ListBuildsOutputBody: {
@@ -1019,6 +1019,8 @@ export interface components {
             name: string;
         };
         RenameInputBody: {
+            /** @description Shown to testers on every install page. Leave out to keep the current one. */
+            installNote?: string;
             name: string;
         };
         RequestResetInputBody: {
@@ -1039,6 +1041,8 @@ export interface components {
         Session: {
             /** @description True when the server can send email */
             canEmail: boolean;
+            /** @description Shown to testers on every install page */
+            installNote?: string;
             /** Format: int64 */
             maxUploadBytes: number;
             organization?: string;
@@ -1046,10 +1050,14 @@ export interface components {
             role?: "owner" | "admin" | "developer" | "viewer";
             /** @description True until the first account exists */
             setupNeeded: boolean;
+            /** @description Where to get the source code of this server */
+            sourceUrl: string;
             /** @description False when the public address isn't HTTPS, so iPhones can't install */
             supportsIos: boolean;
             /** @description Left out when signed out */
             user?: components["schemas"]["User"];
+            /** @description The version of ShipBeta, for people who are signed in */
+            version?: string;
         };
         SetupInputBody: {
             /** @description The server's SHIPBETA_ADMIN_TOKEN, which proves you run it */
@@ -2171,7 +2179,7 @@ export interface operations {
             };
         };
     };
-    "rename-organization": {
+    "update-organization": {
         parameters: {
             query?: never;
             header?: never;

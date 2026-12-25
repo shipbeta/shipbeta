@@ -56,8 +56,12 @@ type Handler struct {
 	access    *access.Signers
 	emails    *notify.Service
 	deviceCA  *x509.Certificate
+	signCert  string
+	signKey   string
+	sourceURL string
 	guesses   *auth.Limiter
-	signIns   *auth.Limiter // sign-in emails for each tester
+	perLink   *auth.Limiter // guesses at one link from everywhere
+	signIns   *auth.Limiter // sign-in emails for each address
 	ipHeader  string
 	log       *slog.Logger
 }
@@ -66,7 +70,8 @@ func New(st *store.Store, files storage.Storage, cfg config.Config, signers *acc
 	h := &Handler{store: st, files: files, publicURL: cfg.PublicURL, log: log, ipHeader: cfg.ClientIPHeader,
 		tickets: signing.New(cfg.SecretKey, "install-ticket"), unlocks: signing.New(cfg.SecretKey, "link-unlock"),
 		access: signers, emails: emails, deviceCA: cfg.DeviceCA,
-		guesses: auth.NewLimiter(10, 15*time.Minute), signIns: auth.NewLimiter(3, 15*time.Minute)}
+		signCert: cfg.ProfileCert, signKey: cfg.ProfileKey, sourceURL: cfg.SourceURL,
+		guesses: auth.NewLimiter(10, 15*time.Minute), signIns: auth.NewLimiter(3, 15*time.Minute), perLink: auth.NewLimiter(100, 15*time.Minute)}
 	if h.deviceCA == nil {
 		h.deviceCA = devices.AppleCA()
 	}
@@ -201,11 +206,14 @@ func (h *Handler) renderError(w http.ResponseWriter, err error) {
 // submit handles the form on the page: a password, or a tester's email address.
 func (h *Handler) submit(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
-	if r.PostFormValue("email") != "" {
+	switch {
+	case r.PostFormValue("token") != "":
+		h.arrivedFromEmail(w, r)
+	case r.PostFormValue("email") != "":
 		h.requestSignIn(w, r)
-		return
+	default:
+		h.unlock(w, r)
 	}
-	h.unlock(w, r)
 }
 
 // unlock checks a link's password and remembers the answer in a cookie.
@@ -217,15 +225,24 @@ func (h *Handler) unlock(w http.ResponseWriter, r *http.Request) {
 	}
 	if errors.Is(err, errLocked) {
 		key := auth.ClientIP(r, h.ipHeader) + "|" + link.Slug
-		if !h.guesses.Allow(key) {
+		if !h.guesses.Allow(key) || !h.perLink.Allow(link.Slug) {
 			h.render(w, http.StatusTooManyRequests, pageData{Locked: true, FormError: "Too many attempts. Wait 15 minutes, then try again."})
 			return
 		}
-		if !auth.CheckPassword(link.PasswordHash, r.PostFormValue("password")) {
+		ok, err := auth.CheckPassword(r.Context(), link.PasswordHash, r.PostFormValue("password"))
+		if errors.Is(err, auth.ErrBusy) {
+			h.render(w, http.StatusServiceUnavailable, pageData{Locked: true, FormError: "The server is busy. Try again in a moment."})
+			return
+		} else if err != nil {
+			h.renderError(w, err)
+			return
+		}
+		if !ok {
 			h.render(w, http.StatusForbidden, pageData{Locked: true, FormError: "That password isn't right."})
 			return
 		}
 		h.guesses.Reset(key)
+		h.perLink.Undo(link.Slug) // only wrong passwords count, however many people open the link
 		token, err := h.unlocks.Sign(unlocked{Link: link.ID, Version: version(link)}, unlockTTL)
 		if err != nil {
 			h.renderError(w, err)
@@ -269,12 +286,11 @@ type pageData struct {
 	InstallURL                 template.URL
 	Problem, Warning           string
 	Nonce                      string
+	Note, SourceURL            string
+	SignedProfile              bool
 }
 
 func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
-	if h.arrivedFromEmail(w, r) {
-		return
-	}
 	link, b, app, t, ok := h.load(w, r, "")
 	if !ok {
 		return
@@ -285,8 +301,14 @@ func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Something went wrong.", http.StatusInternalServerError)
 		return
 	}
+	org, err := h.store.GetOrganization(r.Context(), link.OrgID)
+	if err != nil {
+		h.renderError(w, err)
+		return
+	}
 	base := h.LinkURL(link.Slug)
 	d := pageData{
+		Note:  org.InstallNote,
 		Found: true, Name: b.Name, Version: b.Version, BuildNumber: b.BuildNumber, Notes: b.Notes,
 		Size: humanSize(b.SizeBytes), Date: b.CreatedAt.UTC().Format("2 January 2006"),
 		IOS: app.Platform == string(parser.IOS), HasIcon: b.IconKey != "",
@@ -320,6 +342,7 @@ func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) render(w http.ResponseWriter, status int, d pageData) {
 	d.Nonce = rand.Text() // lets only our own script run
+	d.SourceURL, d.SignedProfile = h.sourceURL, h.signCert != ""
 	hd := w.Header()
 	hd.Set("Content-Type", "text/html; charset=utf-8")
 	hd.Set("Cache-Control", "no-store")

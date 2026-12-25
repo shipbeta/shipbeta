@@ -9,6 +9,9 @@ INSERT INTO organizations (id, name) VALUES ($1, $2) RETURNING *;
 -- name: RenameOrganization :exec
 UPDATE organizations SET name = $2 WHERE id = $1;
 
+-- name: UpdateOrganization :exec
+UPDATE organizations SET name = $2, install_note = coalesce(sqlc.narg('install_note'), install_note) WHERE id = $1;
+
 -- name: CountUsers :one
 SELECT count(*) FROM users;
 
@@ -26,10 +29,15 @@ SELECT * FROM users WHERE lower(email) = lower(@email::text);
 SELECT * FROM users WHERE id = $1;
 
 -- name: SetUserPassword :exec
-UPDATE users SET password_hash = $2 WHERE id = $1;
+-- Also ends reset links that were emailed before.
+UPDATE users SET password_hash = $2, reset_version = reset_version + 1 WHERE id = $1;
 
 -- name: ReplaceUserPassword :execrows
+-- Only if the password is still the one that was checked.
 UPDATE users SET password_hash = $2 WHERE id = $1 AND password_hash = @old_hash;
+
+-- name: UseResetLink :execrows
+UPDATE users SET password_hash = $2, reset_version = reset_version + 1 WHERE id = $1 AND reset_version = $3;
 
 -- name: CreateMembership :exec
 INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, $3);
@@ -37,8 +45,12 @@ INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, $3);
 -- name: FirstMembership :one
 SELECT * FROM memberships WHERE user_id = $1 ORDER BY created_at, org_id LIMIT 1;
 
--- name: CreateSession :exec
-INSERT INTO sessions (token_hash, user_id, org_id, expires_at) VALUES ($1, $2, $3, $4);
+-- name: CreateSession :execrows
+-- Only if the password is still the one that was checked. The lock makes this
+-- wait for a password change that is being saved.
+INSERT INTO sessions (token_hash, user_id, org_id, expires_at)
+SELECT @token_hash, u.id, @org_id, @expires_at FROM users u
+WHERE u.id = @user_id AND u.password_hash = @password_hash FOR SHARE;
 
 -- name: SessionByToken :one
 SELECT sqlc.embed(users), sqlc.embed(organizations), m.role
@@ -84,6 +96,9 @@ DELETE FROM builds WHERE org_id = $1 AND app_id = $2 RETURNING storage_key, icon
 -- name: CreateUpload :one
 INSERT INTO uploads (id, org_id, created_by, file_name, notes, size_bytes, part_size, storage_key, storage_upload_id, expires_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *;
+
+-- name: CountOpenUploads :one
+SELECT count(*) FROM uploads WHERE org_id = $1 AND status = 'open' AND expires_at > now();
 
 -- name: ClaimUpload :one
 -- Only one request can move an upload out of 'open'.
@@ -164,8 +179,9 @@ SELECT * FROM share_links WHERE org_id = $1 AND app_id = $2 ORDER BY id DESC;
 SELECT * FROM share_links WHERE org_id = $1 AND id = $2;
 
 -- name: UpdateLink :one
-UPDATE share_links SET name = $3, password_hash = $4, expires_at = $5, install_limit = $6, notify = $7
-WHERE org_id = $1 AND id = $2 AND revoked_at IS NULL RETURNING *;
+UPDATE share_links SET name = @name, password_hash = coalesce(sqlc.narg('password_hash'), password_hash),
+    expires_at = @expires_at, install_limit = @install_limit, notify = @notify
+WHERE org_id = @org_id AND id = @id AND revoked_at IS NULL RETURNING *;
 
 -- name: RevokeLink :execrows
 UPDATE share_links SET revoked_at = coalesce(revoked_at, now()) WHERE org_id = $1 AND id = $2;
@@ -324,6 +340,12 @@ WHERE l.org_id = @org_id AND l.app_id = @app_id
     AND (l.install_limit IS NULL OR l.install_count < l.install_limit)
     AND CASE WHEN sqlc.narg('link_id')::uuid IS NULL THEN l.build_id IS NULL ELSE l.id = sqlc.narg('link_id')::uuid END
 ORDER BY m.tester_id, l.id DESC;
+
+-- name: LogBuildEmail :execrows
+INSERT INTO build_emails (org_id, link_id, build_id, tester_id) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING;
+
+-- name: ForgetBuildEmail :exec
+DELETE FROM build_emails WHERE link_id = $1 AND build_id = $2 AND tester_id = $3 AND org_id = $4;
 
 -- name: GetOrganization :one
 SELECT * FROM organizations WHERE id = $1;

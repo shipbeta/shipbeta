@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
 	"net/http"
 	"strings"
 	"time"
@@ -13,11 +14,14 @@ import (
 	"github.com/shipbeta/shipbeta/internal/access"
 	"github.com/shipbeta/shipbeta/internal/auth"
 	"github.com/shipbeta/shipbeta/internal/store"
+	"github.com/shipbeta/shipbeta/internal/version"
 )
 
 const sessionTTL = 30 * 24 * time.Hour
 
 var errNoEmail = huma.Error422UnprocessableEntity("This server can't send email yet. Whoever runs it needs to set SHIPBETA_SMTP_HOST.")
+
+var errWrongPassword = huma.Error401Unauthorized("That email or password isn't right.")
 
 var errTooMany = huma.Error429TooManyRequests("Too many attempts. Wait 15 minutes, then try again.")
 
@@ -33,6 +37,9 @@ type Session struct {
 	Organization   string `json:"organization,omitempty"`
 	Role           string `json:"role,omitempty" enum:"owner,admin,developer,viewer"`
 	SupportsIOS    bool   `json:"supportsIos" doc:"False when the public address isn't HTTPS, so iPhones can't install"`
+	InstallNote    string `json:"installNote,omitempty" doc:"Shown to testers on every install page"`
+	Version        string `json:"version,omitempty" doc:"The version of ShipBeta, for people who are signed in"`
+	SourceURL      string `json:"sourceUrl" doc:"Where to get the source code of this server"`
 	CanEmail       bool   `json:"canEmail" doc:"True when the server can send email"`
 	MaxUploadBytes int64  `json:"maxUploadBytes"`
 }
@@ -40,7 +47,7 @@ type Session struct {
 type sessionOutput struct{ Body Session }
 
 type signedInOutput struct {
-	SetCookie http.Cookie `header:"Set-Cookie"`
+	SetCookie []http.Cookie `header:"Set-Cookie"`
 	Body      Session
 }
 
@@ -54,9 +61,10 @@ func (a *API) sessionRoutes(h huma.API) {
 	register(h, op{"reset-password", http.MethodPut, "/password-reset", "Choose a new password with an emailed link", "", 0}, a.resetPassword)
 }
 
-func (a *API) session(user *store.User, org, role string) Session {
-	s := Session{SupportsIOS: a.Config.SupportsIOS(), CanEmail: a.Emails.Enabled(), MaxUploadBytes: a.Config.MaxUploadBytes, Organization: org, Role: role}
+func (a *API) session(user *store.User, org store.Organization, role string) Session {
+	s := Session{SupportsIOS: a.Config.SupportsIOS(), CanEmail: a.Emails.Enabled(), MaxUploadBytes: a.Config.MaxUploadBytes, Organization: org.Name, Role: role, SourceURL: a.Config.SourceURL}
 	if user != nil {
+		s.InstallNote, s.Version = org.InstallNote, version.String()
 		s.User = &User{ID: user.ID, Name: user.Name, Email: user.Email}
 	}
 	return s
@@ -64,13 +72,13 @@ func (a *API) session(user *store.User, org, role string) Session {
 
 func (a *API) getSession(ctx context.Context, _ *struct{}) (*sessionOutput, error) {
 	if c := callerFrom(ctx); c.UserID != nil {
-		return &sessionOutput{a.session(&c.row.User, c.row.Organization.Name, string(c.Role))}, nil
+		return &sessionOutput{a.session(&c.row.User, c.row.Organization, string(c.Role))}, nil
 	}
 	n, err := a.Store.CountUsers(ctx)
 	if err != nil {
 		return nil, a.fail("counting users", err)
 	}
-	s := a.session(nil, "", "")
+	s := a.session(nil, store.Organization{}, "")
 	s.SetupNeeded = n == 0
 	return &sessionOutput{s}, nil
 }
@@ -84,23 +92,63 @@ func (a *API) cookie(value string, maxAge time.Duration) http.Cookie {
 		SameSite: http.SameSiteLaxMode, Secure: a.secureCookies()}
 }
 
-func (a *API) startSession(ctx context.Context, q *store.Queries, user, org uuid.UUID) (http.Cookie, error) {
+// startSession signs in a user whose password was just checked against
+// user.PasswordHash. It fails if the password was changed in the meantime.
+func (a *API) startSession(ctx context.Context, q *store.Queries, user store.User, org uuid.UUID) ([]http.Cookie, error) {
 	token, hash := auth.NewSessionToken()
-	err := q.CreateSession(ctx, store.CreateSessionParams{TokenHash: hash, UserID: user, OrgID: org, ExpiresAt: time.Now().Add(sessionTTL)})
-	return a.cookie(token, sessionTTL), err
+	n, err := q.CreateSession(ctx, store.CreateSessionParams{TokenHash: hash, UserID: user.ID, OrgID: org,
+		ExpiresAt: time.Now().Add(sessionTTL), PasswordHash: user.PasswordHash})
+	if err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		return nil, errWrongPassword
+	}
+	known, err := a.Access.Browser.Sign(access.Browser{User: user.ID, ID: rand.Text()}, browserTTL)
+	if err != nil {
+		return nil, err
+	}
+	browser := a.cookie(known, browserTTL)
+	browser.Name += "-known"
+	return []http.Cookie{a.cookie(token, sessionTTL), browser}, nil
+}
+
+const browserTTL = 365 * 24 * time.Hour
+
+// attemptKeys returns what to count guesses at an account's password under: from
+// this address, and from everywhere. A browser where this person signed in before
+// counts on its own, so strangers guessing elsewhere can't lock them out.
+func (a *API) attemptKeys(c clientInfo, email string, user uuid.UUID) (here, everywhere string) {
+	if id := a.knownBrowser(c.cookie(a.cookieName()+"-known"), user); id != "" {
+		return "browser|" + id, "browser|" + id
+	}
+	return c.ip(a.Config.ClientIPHeader) + "|" + email, email
+}
+
+// knownBrowser returns an ID if this user signed in from this browser before.
+func (a *API) knownBrowser(cookie string, user uuid.UUID) string {
+	var b access.Browser
+	if cookie == "" || a.Access.Browser.Verify(cookie, &b) != nil || b.User != user {
+		return ""
+	}
+	return b.ID
 }
 
 // clientInfo is filled in by Huma before the handler runs.
-type clientInfo struct{ ip func(header string) string }
+type clientInfo struct {
+	ip     func(header string) string
+	cookie func(name string) string
+}
 
 func (c *clientInfo) Resolve(ctx huma.Context) []error {
-	remote, header := ctx.RemoteAddr(), ctx.Header
-	c.ip = func(name string) string {
-		r := &http.Request{RemoteAddr: remote, Header: http.Header{}}
-		if name != "" {
-			r.Header.Set(name, header(name))
+	r := &http.Request{RemoteAddr: ctx.RemoteAddr(), Header: http.Header{}}
+	ctx.EachHeader(r.Header.Add)
+	c.ip = func(name string) string { return auth.ClientIP(r, name) }
+	c.cookie = func(name string) string {
+		if k, err := r.Cookie(name); err == nil {
+			return k.Value
 		}
-		return auth.ClientIP(r, name)
+		return ""
 	}
 	return nil
 }
@@ -126,9 +174,12 @@ func (a *API) setup(ctx context.Context, in *setupInput) (*signedInOutput, error
 		return nil, huma.Error403Forbidden("That setup code isn't right. Use the value of SHIPBETA_ADMIN_TOKEN from your server's settings.")
 	}
 	a.setupTries.Reset(key)
-	hash := auth.HashPassword(b.Password)
+	hash, err := auth.Hash(ctx, b.Password)
+	if err != nil {
+		return nil, a.fail("setting up", err)
+	}
 	out := &signedInOutput{}
-	err := a.Store.InTx(ctx, func(_ pgx.Tx, q *store.Queries) error {
+	err = a.Store.InTx(ctx, func(_ pgx.Tx, q *store.Queries) error {
 		if err := q.LockSetup(ctx); err != nil {
 			return err
 		}
@@ -147,8 +198,8 @@ func (a *API) setup(ctx context.Context, in *setupInput) (*signedInOutput, error
 		if err := q.CreateMembership(ctx, store.CreateMembershipParams{OrgID: a.DefaultOrg, UserID: u.ID, Role: string(auth.Owner)}); err != nil {
 			return err
 		}
-		out.SetCookie, err = a.startSession(ctx, q, u.ID, a.DefaultOrg)
-		out.Body = a.session(&u, strings.TrimSpace(b.Organization), string(auth.Owner))
+		out.SetCookie, err = a.startSession(ctx, q, u, a.DefaultOrg)
+		out.Body = a.session(&u, store.Organization{Name: strings.TrimSpace(b.Organization)}, string(auth.Owner))
 		return err
 	})
 	if err != nil {
@@ -167,35 +218,42 @@ type signInInput struct {
 
 func (a *API) signIn(ctx context.Context, in *signInInput) (*signedInOutput, error) {
 	email := strings.ToLower(strings.TrimSpace(in.Body.Email))
-	key := in.ip(a.Config.ClientIPHeader) + "|" + email
-	if !a.signIns.Allow(key) || !a.accounts.Allow(email) {
+	ip := in.ip(a.Config.ClientIPHeader)
+	if !a.addresses.Allow(ip) {
 		return nil, errTooMany
 	}
 	u, err := a.Store.UserByEmail(ctx, email)
 	if err != nil && !store.IsNotFound(err) {
 		return nil, a.fail("signing in", err)
 	}
-	// Runs for unknown accounts too, so the timing doesn't reveal who has one.
-	if !auth.CheckPassword(u.PasswordHash, in.Body.Password) {
-		return nil, huma.Error401Unauthorized("That email or password isn't right.")
+	key, account := a.attemptKeys(in.clientInfo, email, u.ID)
+	if !a.signIns.Allow(key) || !a.accounts.Allow(account) {
+		return nil, errTooMany
 	}
+	// Runs for unknown accounts too, so the timing doesn't reveal who has one.
+	if ok, err := auth.CheckPassword(ctx, u.PasswordHash, in.Body.Password); err != nil {
+		return nil, a.fail("signing in", err)
+	} else if !ok {
+		return nil, errWrongPassword
+	}
+	a.addresses.Undo(ip)
 	a.signIns.Reset(key)
-	a.accounts.Reset(email)
+	a.accounts.Reset(account)
 	m, err := a.Store.FirstMembership(ctx, u.ID)
 	if store.IsNotFound(err) {
 		return nil, huma.Error403Forbidden("Your account isn't part of an organization anymore.")
 	} else if err != nil {
 		return nil, a.fail("signing in", err)
 	}
-	cookie, err := a.startSession(ctx, a.Store.Queries, u.ID, m.OrgID)
+	cookies, err := a.startSession(ctx, a.Store.Queries, u, m.OrgID)
 	if err != nil {
 		return nil, a.fail("signing in", err)
 	}
-	row, err := a.Store.SessionByToken(ctx, auth.HashToken(cookie.Value))
+	row, err := a.Store.SessionByToken(ctx, auth.HashToken(cookies[0].Value))
 	if err != nil {
 		return nil, a.fail("signing in", err)
 	}
-	return &signedInOutput{SetCookie: cookie, Body: a.session(&row.User, row.Organization.Name, row.Role)}, nil
+	return &signedInOutput{SetCookie: cookies, Body: a.session(&row.User, row.Organization, row.Role)}, nil
 }
 
 type signedOutOutput struct {
@@ -227,14 +285,22 @@ func (a *API) changePassword(ctx context.Context, in *changePasswordInput) (*str
 	if !a.signIns.Allow(key) {
 		return nil, errTooMany
 	}
-	if !auth.CheckPassword(c.row.User.PasswordHash, in.Body.Current) {
+	if ok, err := auth.CheckPassword(ctx, c.row.User.PasswordHash, in.Body.Current); err != nil {
+		return nil, a.fail("changing password", err)
+	} else if !ok {
 		return nil, huma.Error422UnprocessableEntity("Your current password isn't right.")
 	}
-	a.signIns.Reset(key)
-	hash := auth.HashPassword(in.Body.New)
-	err := a.Store.InTx(ctx, func(_ pgx.Tx, q *store.Queries) error {
-		if err := q.SetUserPassword(ctx, store.SetUserPasswordParams{ID: *c.UserID, PasswordHash: hash}); err != nil {
+	hash, err := auth.Hash(ctx, in.Body.New)
+	if err != nil {
+		return nil, a.fail("changing password", err)
+	}
+	err = a.Store.InTx(ctx, func(_ pgx.Tx, q *store.Queries) error {
+		n, err := q.ReplaceUserPassword(ctx, store.ReplaceUserPasswordParams{ID: *c.UserID, PasswordHash: hash, OldHash: c.row.User.PasswordHash})
+		if err != nil {
 			return err
+		}
+		if n == 0 {
+			return huma.Error409Conflict("Your password was just changed somewhere else. Sign in again.")
 		}
 		return q.DeleteOtherSessions(ctx, store.DeleteOtherSessionsParams{UserID: *c.UserID, TokenHash: c.token})
 	})
@@ -260,12 +326,10 @@ func (a *API) requestReset(ctx context.Context, in *requestResetInput) (*struct{
 	if !a.resets.Allow(in.ip(a.Config.ClientIPHeader)) {
 		return nil, errTooMany
 	}
-	u, err := a.Store.UserByEmail(ctx, email)
-	if err == nil && a.resets.Allow("user|"+u.ID.String()) {
-		err = a.Emails.PasswordReset(ctx, u.ID)
-	}
-	if err != nil && !store.IsNotFound(err) {
-		return nil, a.fail("requesting password reset", err)
+	if a.resets.Allow("email|" + email) {
+		if err := a.Emails.PasswordReset(ctx, email); err != nil {
+			return nil, a.fail("requesting password reset", err)
+		}
 	}
 	return nil, nil
 }
@@ -285,15 +349,17 @@ func (a *API) resetPassword(ctx context.Context, in *resetPasswordInput) (*struc
 		return nil, gone
 	}
 	u, err := a.Store.UserByID(ctx, r.User)
-	if store.IsNotFound(err) || err == nil && access.Fingerprint(u.PasswordHash) != r.Password {
+	if store.IsNotFound(err) || err == nil && u.ResetVersion != r.Version {
 		return nil, gone
 	} else if err != nil {
 		return nil, a.fail("resetting password", err)
 	}
-	hash := auth.HashPassword(in.Body.Password)
+	hash, err := auth.Hash(ctx, in.Body.Password)
+	if err != nil {
+		return nil, a.fail("resetting password", err)
+	}
 	err = a.Store.InTx(ctx, func(_ pgx.Tx, q *store.Queries) error {
-		// Only if the password is still the one the link was made for.
-		n, err := q.ReplaceUserPassword(ctx, store.ReplaceUserPasswordParams{ID: u.ID, PasswordHash: hash, OldHash: u.PasswordHash})
+		n, err := q.UseResetLink(ctx, store.UseResetLinkParams{ID: u.ID, PasswordHash: hash, ResetVersion: r.Version})
 		if err != nil {
 			return err
 		}
@@ -309,5 +375,8 @@ func (a *API) resetPassword(ctx context.Context, in *resetPasswordInput) (*struc
 	email := strings.ToLower(u.Email)
 	a.signIns.Reset(in.ip(a.Config.ClientIPHeader) + "|" + email)
 	a.accounts.Reset(email)
+	key, account := a.attemptKeys(in.clientInfo, email, u.ID)
+	a.signIns.Reset(key)
+	a.accounts.Reset(account)
 	return nil, nil
 }
