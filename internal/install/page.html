@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>{{if .Found}}Install {{.Name}}{{else if .Locked}}Password needed{{else}}Link not available{{end}}</title>
+<title>{{if .Found}}Install {{.Name}}{{else if .Locked}}Password needed{{else if .SignIn}}For invited testers{{else if or .Register .Registered}}Register your device{{else if .Unsubscribe}}Email settings{{else if .Sent}}Check your email{{else}}Link not available{{end}}</title>
 {{if .Found}}<meta property="og:title" content="Install {{.Name}} {{.Version}}">{{end}}
 <style>
 :root{--bg:#fff;--fg:#18181b;--dim:#5f5f68;--line:#e4e4e7;--btn:#18181b;--btnfg:#fff;--note:#fef3c7;--notefg:#713f12}
@@ -21,6 +21,8 @@ p{margin:.25rem 0}.dim{color:var(--dim)}
 .note{background:var(--note);color:var(--notefg);padding:.8rem 1rem;border-radius:12px;margin:1.5rem 0 1rem}
 section{border-top:1px solid var(--line);margin-top:1.5rem;padding-top:1.25rem}
 h2{font-size:1rem;margin:0 0 .5rem}ol{margin:0;padding-left:1.25rem}
+a{color:inherit;text-underline-offset:3px}
+.ready{font-weight:600;color:#15803d}@media(prefers-color-scheme:dark){.ready{color:#86efac}}
 .copy{font:inherit;font-weight:600;color:inherit;background:none;border:1px solid currentColor;border-radius:8px;padding:.45rem .8rem;margin-top:.5rem}
 .notes{white-space:pre-wrap;overflow-wrap:anywhere}
 label{display:block;font-weight:600;margin:1.5rem 0 .4rem}
@@ -39,6 +41,41 @@ button.btn{font:inherit;font-weight:600;width:100%;border:0;cursor:pointer;margi
 <input id="password" name="password" type="password" autocomplete="off" required autofocus{{if .FormError}} aria-invalid="true" aria-describedby="error"{{end}}>
 {{if .FormError}}<p class="error" id="error" role="alert">{{.FormError}}</p>{{end}}
 <button class="btn">Continue</button></form>
+{{else if .Unsubscribe}}
+{{if not .Sent}}<h1>Stop emails about new builds?</h1>
+<p class="dim">You can still open the links you have.</p>
+<form method="post"><button class="btn">Stop emails</button></form>
+{{else if .Subscribed}}<h1>You'll get emails again</h1>
+<p class="dim">We'll write to you when there's a new build to test.</p>
+{{else}}<h1>You won't get more emails</h1>
+<p class="dim">Changed your mind?</p>
+<form method="post"><input type="hidden" name="again" value="1"><button class="btn">Get emails again</button></form>{{end}}
+{{else if .Sent}}
+<h1>Check your email</h1>
+<p>If {{.Email}} is on the tester list, a link is on its way. It works for 30 minutes.</p>
+<p class="dim">Open it on the phone you test with. Nothing there after a few minutes? Look in your spam folder, or ask the person who invited you which address they used.</p>
+{{else if .SignIn}}
+<h1>This link is for invited testers</h1>
+<p class="dim">Enter the email address you were invited with. We'll send you a link to open the app.</p>
+<form method="post"><label for="email">Email</label>
+<input id="email" name="email" type="email" autocomplete="email" required autofocus{{if .FormError}} aria-invalid="true" aria-describedby="error"{{end}}>
+{{if .FormError}}<p class="error" id="error" role="alert">{{.FormError}}</p>{{end}}
+<button class="btn">Send me a link</button></form>
+{{else if .Registered}}
+<h1>Your {{.DeviceName}} is registered</h1>
+<p class="dim">You're done. The developer will add it to the next test build and send you a link.</p>
+{{else if .Register}}
+<h1>Register your iPhone or iPad</h1>
+<p class="dim">Apple only lets test apps run on devices the developer has added. This sends your device's ID and model to {{.Organization}}, and nothing else.</p>
+{{if .Problem}}<p class="note" role="alert">{{.Problem}}</p>{{else}}
+<div class="note" id="not-safari" hidden><p>Registering only works in Safari. Open this page there to continue.</p><button class="copy" type="button" id="copy">Copy link</button></div>
+<form method="get" action="{{.Action}}"><label for="name">Your name</label>
+<input id="name" name="name" autocomplete="name" maxlength="50" required value="{{.Name}}">
+<p class="dim">So the developer knows whose device it is.</p>
+<button class="btn">Download profile</button></form>
+<section><h2>What happens next</h2><ol><li>Tap Allow when Safari asks to download a configuration profile.</li><li>Open Settings. Near the top, tap Profile Downloaded. If you don't see it, go to General › VPN &amp; Device Management.</li><li>Tap Install and enter your passcode. iOS warns that the profile isn't signed, which is expected.</li><li>Safari opens again and confirms that you're registered. The profile doesn't stay on your device.</li></ol></section>
+<section class="qr"><h2>On a computer?</h2><img src="{{.QRURL}}" alt="QR code for this page"><p class="dim">Scan this with your iPhone or iPad.</p></section>{{end}}
+{{if .BackURL}}<p><a href="{{.BackURL}}">Back to the app</a></p>{{end}}
 {{else if not .Found}}
 <h1>This link isn't available</h1>
 <p class="dim">It may have expired or been turned off. Ask the person who sent it for a new one.</p>
@@ -50,7 +87,8 @@ button.btn{font:inherit;font-weight:600;width:100%;border:0;cursor:pointer;margi
 {{if .Problem}}<p class="note" role="alert">{{.Problem}}</p>
 {{else}}<a class="btn" href="{{.InstallURL}}">{{if .IOS}}Install{{else}}Download APK{{end}}</a>{{end}}
 {{if and .IOS (not .Problem)}}<div class="note" id="not-safari" hidden><p>You're not using Safari. After you tap Install, this browser may show an error such as “Cannot Open Page” even if the install has started.</p><p>If the app doesn't appear on your Home Screen, open this page in Safari.</p><button class="copy" type="button" id="copy">Copy link</button></div>{{end}}
-{{if .Warning}}<p class="dim">{{.Warning}}</p>{{end}}
+{{if .Ready}}<p class="ready">Ready to install on your {{.DeviceName}}</p>{{end}}
+{{if .Warning}}<p class="dim">{{.Warning}} <a href="{{.RegisterURL}}">Register your iPhone</a></p>{{end}}
 <p class="dim">{{.Size}} · {{.Date}}{{if .MinOS}} · {{.MinOS}}{{end}}</p>
 <section class="qr"><h2>Install on your phone</h2><img src="{{.QRURL}}" alt="QR code for this page"><p class="dim">Scan with your phone's camera.</p></section>
 {{if .Notes}}<section><h2>What's new</h2><div class="notes">{{.Notes}}</div></section>{{end}}
@@ -60,7 +98,7 @@ button.btn{font:inherit;font-weight:600;width:100%;border:0;cursor:pointer;margi
 </section>{{end}}
 {{end}}
 </main>
-{{if and .IOS (not .Problem)}}<script nonce="{{.Nonce}}">
+{{if and (or .IOS .Register) (not .Problem)}}<script nonce="{{.Nonce}}">
 // Only Safari reliably opens iOS install links. Brave looks like Safari except for navigator.brave.
 (function () {
   var ua = navigator.userAgent;
@@ -70,7 +108,7 @@ button.btn{font:inherit;font-weight:600;width:100%;border:0;cursor:pointer;margi
   document.getElementById("not-safari").hidden = false;
   var button = document.getElementById("copy");
   button.addEventListener("click", function () {
-    navigator.clipboard.writeText(location.href).then(
+    navigator.clipboard.writeText({{if .BackURL}}{{.BackURL}}{{else}}location.href{{end}}).then(
       function () { button.textContent = "Copied. Paste it into Safari."; },
       function () { button.textContent = "Couldn't copy. Copy it from the address bar."; });
   });

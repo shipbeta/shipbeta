@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 
+	"github.com/shipbeta/shipbeta/internal/notify"
 	"github.com/shipbeta/shipbeta/internal/parser"
 	"github.com/shipbeta/shipbeta/internal/storage"
 	"github.com/shipbeta/shipbeta/internal/store"
@@ -37,12 +38,13 @@ type Service struct {
 	TempDir  string
 	MaxBytes int64
 	Log      *slog.Logger
+	Notify   *notify.Service
 
 	jobs *river.Client[pgx.Tx]
 }
 
-func New(st *store.Store, files storage.Storage, tempDir string, maxBytes int64, log *slog.Logger) (*Service, error) {
-	s := &Service{Store: st, Storage: files, TempDir: tempDir, MaxBytes: maxBytes, Log: log}
+func New(st *store.Store, files storage.Storage, tempDir string, maxBytes int64, emails *notify.Service, log *slog.Logger) (*Service, error) {
+	s := &Service{Notify: emails, Store: st, Storage: files, TempDir: tempDir, MaxBytes: maxBytes, Log: log}
 	jobs, err := newJobs(s)
 	if err != nil {
 		return nil, err
@@ -269,7 +271,7 @@ func (s *Service) process(ctx context.Context, b store.Build) error {
 	if !info.ProfileExpires.IsZero() {
 		expires = &info.ProfileExpires
 	}
-	err = s.Store.InTx(ctx, func(_ pgx.Tx, q *store.Queries) error {
+	err = s.Store.InTx(ctx, func(tx pgx.Tx, q *store.Queries) error {
 		app, err := q.UpsertApp(ctx, store.UpsertAppParams{ID: store.NewID(), OrgID: b.OrgID,
 			Platform: string(info.Platform), BundleID: info.BundleID, Name: info.Name})
 		if err != nil {
@@ -280,6 +282,9 @@ func (s *Service) process(ctx context.Context, b store.Build) error {
 			Name: info.Name, Version: info.Version, BuildNumber: info.BuildNumber, MinOs: info.MinOS,
 			Signing: string(info.Signing), TeamName: info.TeamName, ProfileExpiresAt: expires,
 		}); err != nil {
+			return err
+		}
+		if err := s.Notify.Announce(ctx, tx, b.OrgID, b.ID, nil); err != nil {
 			return err
 		}
 		if len(info.DeviceIDs) == 0 {

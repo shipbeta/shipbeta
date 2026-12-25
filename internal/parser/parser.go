@@ -39,6 +39,20 @@ func (s Signing) Installable() bool {
 	return s == SigningAdHoc || s == SigningDevelopment || s == SigningEnterprise
 }
 
+// InstallProblem explains to developers why phones will refuse a build, or
+// returns "". signing is empty for Android.
+func InstallProblem(signing string, profileExpires *time.Time, now time.Time) string {
+	switch {
+	case signing == string(SigningAppStore):
+		return "Signed for the App Store, so it can't be installed from a link. Export it as Ad Hoc or Release Testing."
+	case signing == string(SigningNone):
+		return "Not signed, so iPhones won't install it."
+	case profileExpires != nil && profileExpires.Before(now):
+		return "Its provisioning profile has expired. Export the app again."
+	}
+	return ""
+}
+
 type Info struct {
 	Platform    Platform
 	BundleID    string

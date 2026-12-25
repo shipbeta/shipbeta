@@ -14,6 +14,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 
 	"github.com/shipbeta/shipbeta/internal/api"
 	"github.com/shipbeta/shipbeta/internal/config"
+	"github.com/shipbeta/shipbeta/internal/mail"
 	"github.com/shipbeta/shipbeta/internal/testfiles"
 )
 
@@ -33,7 +35,12 @@ type env struct {
 	srv *httptest.Server
 	app *Server
 	cfg config.Config
+	box *testfiles.Mailbox
+	ca  testfiles.DeviceCA
 }
+
+// Making keys is slow, so all tests share one certificate authority.
+var deviceCA = sync.OnceValue(func() testfiles.DeviceCA { return testfiles.NewDeviceCA("Test Device CA") })
 
 // start runs the whole application on its own temporary database. With
 // SHIPBETA_TEST_S3_* set, files go to that bucket instead of a local folder.
@@ -60,11 +67,13 @@ func start(t *testing.T) *env {
 	u, _ := url.Parse(base)
 	u.Path = "/" + name
 
-	e := &env{T: t}
+	e := &env{T: t, box: testfiles.NewMailbox(), ca: deviceCA()}
+	t.Cleanup(e.box.Close)
 	e.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { e.app.ServeHTTP(w, r) }))
 	t.Cleanup(e.srv.Close)
 	e.cfg = config.Config{PublicURL: e.srv.URL, DatabaseURL: u.String(), SecretKey: bytes.Repeat([]byte("s"), 32),
-		AdminToken: token, MaxUploadBytes: 50 << 20, TempDir: t.TempDir(), StorageDriver: "local", StoragePath: t.TempDir()}
+		AdminToken: token, MaxUploadBytes: 50 << 20, TempDir: t.TempDir(), StorageDriver: "local", StoragePath: t.TempDir(), DeviceCA: e.ca.Cert,
+		Mail: mail.Config{Host: "127.0.0.1", Port: e.box.Port, From: "ShipBeta <builds@example.com>", Insecure: true}}
 	if b := os.Getenv("SHIPBETA_TEST_S3_BUCKET"); b != "" {
 		e.cfg.StorageDriver = "s3"
 		e.cfg.S3 = config.S3{Endpoint: os.Getenv("SHIPBETA_TEST_S3_ENDPOINT"), Region: "us-east-1", Bucket: b, UsePathStyle: true,

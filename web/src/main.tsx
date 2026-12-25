@@ -8,8 +8,10 @@ import { queryClient } from "@/lib/api"
 import { AccountPage } from "@/routes/account"
 import { AppPage } from "@/routes/app"
 import { AppsPage } from "@/routes/apps"
+import { DevicesPage } from "@/routes/devices"
 import { Layout } from "@/routes/layout"
 import { TeamPage } from "@/routes/team"
+import { TestersPage } from "@/routes/testers"
 import { TokensPage } from "@/routes/tokens"
 
 const root = createRootRoute({
@@ -38,8 +40,11 @@ const router = createRouter({
     }),
     createRoute({ getParentRoute: () => root, path: "/account", component: AccountPage }),
     createRoute({ getParentRoute: () => root, path: "/team", component: TeamPage }),
+    createRoute({ getParentRoute: () => root, path: "/testers", component: TestersPage }),
+    createRoute({ getParentRoute: () => root, path: "/devices", component: DevicesPage }),
     createRoute({ getParentRoute: () => root, path: "/tokens", component: TokensPage }),
-    // Layout shows this page itself, because it works without signing in.
+    // Layout shows these pages itself, because they work without signing in.
+    createRoute({ getParentRoute: () => root, path: "/reset", component: () => null }),
     createRoute({ getParentRoute: () => root, path: "/join", component: () => null }),
   ]),
 })

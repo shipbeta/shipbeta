@@ -28,6 +28,9 @@ SELECT * FROM users WHERE id = $1;
 -- name: SetUserPassword :exec
 UPDATE users SET password_hash = $2 WHERE id = $1;
 
+-- name: ReplaceUserPassword :execrows
+UPDATE users SET password_hash = $2 WHERE id = $1 AND password_hash = @old_hash;
+
 -- name: CreateMembership :exec
 INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, $3);
 
@@ -151,8 +154,8 @@ INSERT INTO build_devices (org_id, build_id, device_id)
 SELECT @org_id, @build_id, unnest(@device_ids::text[]);
 
 -- name: CreateLink :one
-INSERT INTO share_links (id, org_id, slug, app_id, build_id, created_by, name, password_hash, expires_at, install_limit)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *;
+INSERT INTO share_links (id, org_id, slug, app_id, build_id, created_by, name, password_hash, expires_at, install_limit, group_id, notify)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *;
 
 -- name: ListLinks :many
 SELECT * FROM share_links WHERE org_id = $1 AND app_id = $2 ORDER BY id DESC;
@@ -161,7 +164,7 @@ SELECT * FROM share_links WHERE org_id = $1 AND app_id = $2 ORDER BY id DESC;
 SELECT * FROM share_links WHERE org_id = $1 AND id = $2;
 
 -- name: UpdateLink :one
-UPDATE share_links SET name = $3, password_hash = $4, expires_at = $5, install_limit = $6
+UPDATE share_links SET name = $3, password_hash = $4, expires_at = $5, install_limit = $6, notify = $7
 WHERE org_id = $1 AND id = $2 AND revoked_at IS NULL RETURNING *;
 
 -- name: RevokeLink :execrows
@@ -173,7 +176,7 @@ SELECT * FROM share_links
 WHERE slug = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now());
 
 -- name: RecordInstall :execrows
-INSERT INTO install_events (id, org_id, link_id, build_id) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING;
+INSERT INTO install_events (id, org_id, link_id, build_id, tester_id) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING;
 
 -- name: CountInstall :execrows
 UPDATE share_links SET install_count = install_count + 1
@@ -248,3 +251,130 @@ SELECT * FROM api_tokens WHERE token_hash = $1 AND (expires_at IS NULL OR expire
 -- At most one write a minute for each token.
 UPDATE api_tokens SET last_used_at = now()
 WHERE org_id = $1 AND id = $2 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute');
+
+-- name: ListGroups :many
+SELECT * FROM tester_groups WHERE org_id = $1 ORDER BY lower(name);
+
+-- name: GetGroup :one
+SELECT * FROM tester_groups WHERE org_id = $1 AND id = $2;
+
+-- name: CreateGroup :one
+INSERT INTO tester_groups (id, org_id, name) VALUES ($1, $2, $3) RETURNING *;
+
+-- name: RenameGroup :execrows
+UPDATE tester_groups SET name = $3 WHERE org_id = $1 AND id = $2;
+
+-- name: DeleteGroup :execrows
+DELETE FROM tester_groups WHERE org_id = $1 AND id = $2;
+
+-- name: ListGroupTesters :many
+SELECT m.group_id, sqlc.embed(testers),
+    EXISTS (SELECT 1 FROM email_optouts o WHERE o.org_id = m.org_id AND o.email = lower(testers.email)) AS unsubscribed,
+    coalesce(i.label, '')::text AS last_install, coalesce(i.created_at, 'epoch')::timestamptz AS last_install_at
+FROM group_members m
+JOIN testers ON testers.id = m.tester_id
+LEFT JOIN LATERAL (
+    SELECT b.name || ' ' || b.version AS label, e.created_at
+    FROM install_events e JOIN builds b ON b.id = e.build_id
+    WHERE e.tester_id = m.tester_id ORDER BY e.created_at DESC LIMIT 1
+) i ON true
+WHERE m.org_id = $1 ORDER BY lower(testers.email);
+
+-- name: UpsertTester :one
+INSERT INTO testers (id, org_id, email, name) VALUES ($1, $2, $3, $4)
+ON CONFLICT (org_id, lower(email)) DO UPDATE SET name = CASE WHEN EXCLUDED.name = '' THEN testers.name ELSE EXCLUDED.name END
+RETURNING *;
+
+-- name: AddToGroup :exec
+INSERT INTO group_members (org_id, group_id, tester_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING;
+
+-- name: RemoveFromGroup :execrows
+DELETE FROM group_members WHERE org_id = $1 AND group_id = $2 AND tester_id = $3;
+
+-- name: DeleteUngroupedTesters :exec
+DELETE FROM testers t WHERE t.org_id = $1 AND NOT EXISTS (SELECT 1 FROM group_members m WHERE m.tester_id = t.id);
+
+-- name: GroupTesterByEmail :one
+SELECT testers.* FROM testers JOIN group_members m ON m.tester_id = testers.id
+WHERE m.org_id = $1 AND m.group_id = $2 AND lower(testers.email) = lower(@email::text);
+
+-- name: GroupTester :one
+SELECT testers.* FROM testers JOIN group_members m ON m.tester_id = testers.id
+WHERE m.org_id = $1 AND m.group_id = $2 AND testers.id = $3;
+
+-- name: OptOut :exec
+INSERT INTO email_optouts (org_id, email) VALUES ($1, lower(@email::text)) ON CONFLICT DO NOTHING;
+
+-- name: OptIn :exec
+DELETE FROM email_optouts WHERE org_id = $1 AND email = lower(@email::text);
+
+-- name: HasOptedOut :one
+SELECT EXISTS (SELECT 1 FROM email_optouts WHERE org_id = $1 AND email = lower(@email::text));
+
+-- name: BuildEmailTargets :many
+-- Everyone to tell about a build, once each. With link_id, only that link's group.
+SELECT DISTINCT ON (m.tester_id) m.tester_id, l.id AS link_id
+FROM share_links l
+JOIN group_members m ON m.group_id = l.group_id
+JOIN testers t ON t.id = m.tester_id
+WHERE l.org_id = @org_id AND l.app_id = @app_id
+    AND NOT EXISTS (SELECT 1 FROM email_optouts o WHERE o.org_id = l.org_id AND o.email = lower(t.email))
+    AND l.notify AND l.revoked_at IS NULL
+    AND (l.expires_at IS NULL OR l.expires_at > now())
+    AND (l.install_limit IS NULL OR l.install_count < l.install_limit)
+    AND CASE WHEN sqlc.narg('link_id')::uuid IS NULL THEN l.build_id IS NULL ELSE l.id = sqlc.narg('link_id')::uuid END
+ORDER BY m.tester_id, l.id DESC;
+
+-- name: GetOrganization :one
+SELECT * FROM organizations WHERE id = $1;
+
+-- name: UpsertDevice :one
+INSERT INTO devices (id, org_id, udid, name, product, tester_id) VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (org_id, udid) DO UPDATE SET product = EXCLUDED.product, tester_id = coalesce(EXCLUDED.tester_id, devices.tester_id)
+RETURNING *;
+
+-- name: GetDevice :one
+SELECT * FROM devices WHERE org_id = $1 AND id = $2;
+
+-- name: ListDevices :many
+SELECT sqlc.embed(devices), coalesce(testers.email, '')::text AS tester_email
+FROM devices LEFT JOIN testers ON testers.id = devices.tester_id
+WHERE devices.org_id = $1 ORDER BY devices.id DESC;
+
+-- name: RenameDevice :execrows
+UPDATE devices SET name = $3 WHERE org_id = $1 AND id = $2;
+
+-- name: DeleteDevice :execrows
+DELETE FROM devices WHERE org_id = $1 AND id = $2;
+
+-- name: ExportDevices :many
+-- Marks devices as exported and returns them.
+UPDATE devices SET exported_at = coalesce(exported_at, now())
+WHERE org_id = @org_id AND (NOT @only_new::boolean OR exported_at IS NULL) RETURNING *;
+
+-- name: BuildIncludesDevice :one
+SELECT EXISTS (SELECT 1 FROM build_devices WHERE org_id = $1 AND build_id = $2 AND device_id = $3);
+
+-- name: DeviceCoverage :many
+-- How many registered devices each build can be installed on.
+SELECT b.id AS build_id, count(*) AS registered, count(bd.device_id) AS included
+FROM builds b
+JOIN devices d ON d.org_id = b.org_id
+LEFT JOIN build_devices bd ON bd.build_id = b.id AND bd.device_id = d.udid
+WHERE b.org_id = @org_id AND b.id = ANY(@build_ids::uuid[]) AND b.signing IN ('ad_hoc', 'development')
+GROUP BY b.id;
+
+-- name: GetDeviceLink :one
+SELECT * FROM device_links WHERE org_id = $1;
+
+-- name: SetDeviceLink :one
+INSERT INTO device_links (org_id, slug) VALUES ($1, $2)
+ON CONFLICT (org_id) DO UPDATE SET slug = EXCLUDED.slug, created_at = now() RETURNING *;
+
+-- name: DeleteDeviceLink :exec
+DELETE FROM device_links WHERE org_id = $1;
+
+-- name: DeviceLinkBySlug :one
+-- No org_id: the slug itself is the secret.
+SELECT organizations.* FROM device_links JOIN organizations ON organizations.id = device_links.org_id
+WHERE device_links.slug = $1;

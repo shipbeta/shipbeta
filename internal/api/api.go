@@ -19,10 +19,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/shipbeta/shipbeta/internal/access"
 	"github.com/shipbeta/shipbeta/internal/auth"
 	"github.com/shipbeta/shipbeta/internal/builds"
 	"github.com/shipbeta/shipbeta/internal/config"
 	"github.com/shipbeta/shipbeta/internal/install"
+	"github.com/shipbeta/shipbeta/internal/notify"
 	"github.com/shipbeta/shipbeta/internal/storage"
 	"github.com/shipbeta/shipbeta/internal/store"
 )
@@ -32,6 +34,8 @@ type API struct {
 	Builds     *builds.Service
 	Install    *install.Handler
 	Files      storage.Storage
+	Access     *access.Signers
+	Emails     *notify.Service
 	Config     config.Config
 	DefaultOrg uuid.UUID // the organization the admin token acts for
 	Log        *slog.Logger
@@ -39,6 +43,7 @@ type API struct {
 	signIns    *auth.Limiter // per address and account
 	accounts   *auth.Limiter // per account, against guesses from many addresses
 	setupTries *auth.Limiter
+	resets     *auth.Limiter
 }
 
 // caller is who a request acts for. UserID is nil for API tokens.
@@ -125,6 +130,7 @@ func (a *API) Routes(r chi.Router) huma.API {
 	a.signIns = auth.NewLimiter(10, 15*time.Minute)
 	a.accounts = auth.NewLimiter(100, 15*time.Minute)
 	a.setupTries = auth.NewLimiter(10, 15*time.Minute)
+	a.resets = auth.NewLimiter(5, 15*time.Minute)
 
 	cfg := huma.DefaultConfig("ShipBeta API", "0.2.0")
 	cfg.OpenAPIPath, cfg.DocsPath, cfg.SchemasPath = "/api/openapi", "/api/docs", ""
@@ -166,6 +172,8 @@ func (a *API) Routes(r chi.Router) huma.API {
 	a.linkRoutes(h)
 	a.teamRoutes(h)
 	a.tokenRoutes(h)
+	a.testerRoutes(h)
+	a.deviceRoutes(h)
 
 	// These stream, so they are registered without Huma.
 	r.Put("/api/v1/builds", a.withRole(auth.Developer, a.putBuild))

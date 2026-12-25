@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { Build, Link } from "./api"
-import { ago, buildLabel, fileSize, linkRules } from "./format"
+import { ago, buildLabel, fileSize, linkRules, splitAddresses } from "./format"
 
 const now = Date.parse("2026-12-25T12:00:00Z")
 const build = (b: Partial<Build>) => ({ version: "1.2.0", buildNumber: "10", ...b }) as Build
@@ -25,5 +25,9 @@ describe("format", () => {
   it("describes link rules", () => {
     expect(linkRules(link({ installCount: 1 }))).toEqual(["1 install"])
     expect(linkRules(link({ hasPassword: true, installLimit: 20, installCount: 3 }))).toEqual(["Password", "3 of 20 installs"])
+  })
+  it("splits pasted addresses", () => {
+    expect(splitAddresses(' a@x.io, Ben <b@x.io>;c@x.io\n\n"Diaz, Cleo" <d@x.io>\n')).toEqual(["a@x.io", "Ben <b@x.io>", "c@x.io", '"Diaz, Cleo" <d@x.io>'])
+    expect(splitAddresses(" ,\n")).toEqual([])
   })
 })

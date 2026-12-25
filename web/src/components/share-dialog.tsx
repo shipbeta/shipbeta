@@ -1,14 +1,16 @@
-import { useMutation } from "@tanstack/react-query"
+import { useMutation, useQuery } from "@tanstack/react-query"
+import { Link as RouterLink } from "@tanstack/react-router"
 import { useId, useState, type FormEvent, type ReactNode } from "react"
 import { CopyButton } from "@/components/copy-button"
 import { FormError } from "@/components/form"
+import { Select } from "@/components/select"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
-import { client, queryClient, send, type Build, type Link, type LinkRules } from "@/lib/api"
-import { buildLabel, linkRules } from "@/lib/format"
+import { client, groupsQuery, queryClient, send, sessionQuery, type Build, type Link, type LinkRules } from "@/lib/api"
+import { buildLabel } from "@/lib/format"
 
 const DAY = 86_400_000
 
@@ -51,6 +53,12 @@ export function ShareDialog({ appId, build, isLatest, link, onClose }: Props) {
 
 function RulesForm({ appId, build, isLatest, link, onDone, onClose }: { appId: string; build?: Build; isLatest?: boolean; link?: Link; onDone: (l: Link) => void; onClose: () => void }) {
   const [latest, setLatest] = useState(isLatest ?? false)
+  const { data: session } = useQuery(sessionQuery)
+  const { data: groups = [] } = useQuery(groupsQuery)
+  const [groupId, setGroupId] = useState(link?.groupId ?? "")
+  const [notify, setNotify] = useState(link?.notify ?? true)
+  const forGroup = groupId !== ""
+  const newest = link ? !link.buildId : latest
   const [name, setName] = useState(link?.name ?? "")
   const [usePassword, setUsePassword] = useState(link?.hasPassword ?? false)
   const [password, setPassword] = useState("")
@@ -59,6 +67,7 @@ function RulesForm({ appId, build, isLatest, link, onDone, onClose }: { appId: s
   const [limited, setLimited] = useState(!!link?.installLimit)
   const [limit, setLimit] = useState(String(link?.installLimit ?? 25))
   const nameId = useId()
+  const whoId = useId()
 
   const save = useMutation({
     mutationFn: () => {
@@ -68,11 +77,12 @@ function RulesForm({ appId, build, isLatest, link, onDone, onClose }: { appId: s
         expiresAt: expires ? (sameDate ? link.expiresAt : endOfDay(date).toISOString()) : undefined,
         installLimit: limited ? Number(limit) : undefined,
         // Leaving the password out keeps the current one.
-        password: !usePassword ? "" : password || undefined,
+        password: !usePassword || forGroup ? "" : password || undefined,
+        notify: forGroup && notify,
       }
       return link
         ? send(client.PUT("/api/v1/links/{id}", { params: { path: { id: link.id } }, body: rules }))
-        : send(client.POST("/api/v1/links", { body: { ...rules, buildId: build!.id, latest } }))
+        : send(client.POST("/api/v1/links", { body: { ...rules, buildId: build!.id, latest, groupId: groupId || undefined } }))
     },
     onSuccess: (l) => {
       void queryClient.invalidateQueries({ queryKey: ["apps", appId, "links"] })
@@ -88,7 +98,7 @@ function RulesForm({ appId, build, isLatest, link, onDone, onClose }: { appId: s
     <form onSubmit={submit} className="grid gap-5">
       <DialogHeader>
         <DialogTitle className="text-xl font-semibold">{link ? "Edit link" : `Share ${build!.name}`}</DialogTitle>
-        <DialogDescription>{link ? "Changes apply right away, even for people who already have the link." : "Anyone with the link can install the app, unless you add rules."}</DialogDescription>
+        <DialogDescription>{link ? "Changes apply right away, even for people who already have the link." : "Choose what to share, and with whom."}</DialogDescription>
       </DialogHeader>
       {build && (
         <fieldset className="grid gap-2">
@@ -110,8 +120,35 @@ function RulesForm({ appId, build, isLatest, link, onDone, onClose }: { appId: s
           ))}
         </fieldset>
       )}
+      <div className="grid gap-1.5">
+        <Label htmlFor={whoId}>Who can open it</Label>
+        <Select id={whoId} value={groupId} disabled={!!link || !session?.canEmail} onChange={(e) => setGroupId(e.target.value)}>
+          <option value="">Anyone with the link</option>
+          {groups.map((g) => (
+            <option key={g.id} value={g.id}>
+              Only testers in {g.name} ({g.testers?.length ?? 0})
+            </option>
+          ))}
+        </Select>
+        {!link && groups.length === 0 && (
+          <p className="text-sm text-muted-foreground">
+            To limit it to certain people, first{" "}
+            <RouterLink to="/testers" className="text-primary underline underline-offset-4">
+              create a tester group
+            </RouterLink>
+            .
+          </p>
+        )}
+        {!link && groups.length > 0 && session && !session.canEmail && <p className="text-sm text-muted-foreground">Sharing with a group needs email, which isn't set up on this server.</p>}
+        {forGroup && <p className="text-sm text-muted-foreground">They sign in with a link sent to their email.</p>}
+      </div>
       <div className="divide-y border-y">
-        <Rule label="Ask for a password" on={usePassword} onChange={setUsePassword}>
+        {forGroup && (
+          <Rule label={newest ? "Email them about every new build" : "Email them the link"} on={notify} onChange={setNotify}>
+            {!link?.notify && <p className="text-sm text-muted-foreground">{newest ? "Starting with the current build, right away." : "Right away."}</p>}
+          </Rule>
+        )}
+        {!forGroup && <Rule label="Ask for a password" on={usePassword} onChange={setUsePassword}>
           <Input
             aria-label="Password"
             type="text"
@@ -123,7 +160,7 @@ function RulesForm({ appId, build, isLatest, link, onDone, onClose }: { appId: s
             value={password}
             onChange={(e) => setPassword(e.target.value)}
           />
-        </Rule>
+        </Rule>}
         <Rule label="Stop working after a date" on={expires} onChange={setExpires}>
           <Input aria-label="Last day" type="date" required min={toDateInput(new Date())} value={date} onChange={(e) => setDate(e.target.value)} />
         </Rule>
@@ -157,7 +194,7 @@ function Created({ link, onClose }: { link: Link; onClose: () => void }) {
     <>
       <DialogHeader>
         <DialogTitle className="text-xl font-semibold">Link ready</DialogTitle>
-        <DialogDescription>Send it to your testers, or let them scan the code. {linkRules(link).length > 1 && "Your rules are active."}</DialogDescription>
+        <DialogDescription>{link.notify ? "Your testers are getting an email now. You can also send them this link." : "Send it to your testers, or let them scan the code."}</DialogDescription>
       </DialogHeader>
       <LinkShare link={link} />
       <DialogFooter className="-mx-6 -mb-6 px-6">

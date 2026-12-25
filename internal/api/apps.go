@@ -36,31 +36,24 @@ type Build struct {
 	HasIcon          bool       `json:"hasIcon"`
 	Notes            string     `json:"notes,omitempty"`
 	InstallCount     int64      `json:"installCount" doc:"Installs started from share links"`
+	Devices          *Coverage  `json:"devices,omitempty" doc:"Ad Hoc and Development builds only, when devices are registered"`
 	CreatedAt        time.Time  `json:"createdAt"`
 }
 
-// installProblem explains to developers what they need to change.
-func installProblem(b store.Build, now time.Time) string {
-	switch {
-	case b.Signing == string(parser.SigningAppStore):
-		return "Signed for the App Store, so it can't be installed from a link. Export it as Ad Hoc or Release Testing."
-	case b.Signing == string(parser.SigningNone):
-		return "Not signed, so iPhones won't install it."
-	case b.ProfileExpiresAt != nil && b.ProfileExpiresAt.Before(now):
-		return "Its provisioning profile has expired. Export the app again."
-	}
-	return ""
+type Coverage struct {
+	Registered int64 `json:"registered" doc:"Devices registered in your organization"`
+	Included   int64 `json:"included" doc:"How many of them can install this build"`
 }
 
 func toBuild(b store.Build) Build {
 	return Build{ID: b.ID, AppID: b.AppID, Status: b.Status, Error: b.Error, FileName: b.FileName,
 		SizeBytes: b.SizeBytes, SHA256: b.Sha256, Name: b.Name, Version: b.Version, BuildNumber: b.BuildNumber,
-		MinOS: b.MinOs, Signing: b.Signing, ProfileExpiresAt: b.ProfileExpiresAt, InstallProblem: installProblem(b, time.Now()), HasIcon: b.IconKey != "",
+		MinOS: b.MinOs, Signing: b.Signing, ProfileExpiresAt: b.ProfileExpiresAt, InstallProblem: parser.InstallProblem(b.Signing, b.ProfileExpiresAt, time.Now()), HasIcon: b.IconKey != "",
 		Notes: b.Notes, CreatedAt: b.CreatedAt}
 }
 
-// withInstalls converts builds and fills in how often each was installed.
-func (a *API) withInstalls(ctx context.Context, rows ...store.Build) ([]Build, error) {
+// withCounts converts builds and fills in their installs and devices.
+func (a *API) withCounts(ctx context.Context, rows ...store.Build) ([]Build, error) {
 	ids := make([]uuid.UUID, len(rows))
 	for i, b := range rows {
 		ids[i] = b.ID
@@ -73,16 +66,25 @@ func (a *API) withInstalls(ctx context.Context, rows ...store.Build) ([]Build, e
 	for _, c := range counts {
 		installs[c.BuildID] = c.Installs
 	}
+	covered, err := a.Store.DeviceCoverage(ctx, store.DeviceCoverageParams{OrgID: callerFrom(ctx).OrgID, BuildIds: ids})
+	if err != nil {
+		return nil, err
+	}
+	coverage := make(map[uuid.UUID]*Coverage, len(covered))
+	for _, c := range covered {
+		coverage[c.BuildID] = &Coverage{Registered: c.Registered, Included: c.Included}
+	}
 	out := make([]Build, len(rows))
 	for i, b := range rows {
 		out[i] = toBuild(b)
 		out[i].InstallCount = installs[b.ID]
+		out[i].Devices = coverage[b.ID]
 	}
 	return out, nil
 }
 
 func (a *API) oneBuild(ctx context.Context, b store.Build) (*buildOutput, error) {
-	out, err := a.withInstalls(ctx, b)
+	out, err := a.withCounts(ctx, b)
 	if err != nil {
 		return nil, a.fail("counting installs", err)
 	}
@@ -124,7 +126,7 @@ func (a *API) apps(ctx context.Context) ([]App, error) {
 		return nil, err
 	}
 	byApp := make(map[uuid.UUID]Build, len(latest))
-	counted, err := a.withInstalls(ctx, latest...)
+	counted, err := a.withCounts(ctx, latest...)
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +216,7 @@ func (a *API) listBuilds(ctx context.Context, in *listBuildsInput) (*listBuildsO
 		rows = rows[:pageSize]
 		out.Body.NextBefore = &rows[pageSize-1].ID
 	}
-	if out.Body.Builds, err = a.withInstalls(ctx, rows...); err != nil {
+	if out.Body.Builds, err = a.withCounts(ctx, rows...); err != nil {
 		return nil, a.fail("counting installs", err)
 	}
 	return out, nil

@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/shipbeta/shipbeta/internal/auth"
+	"github.com/shipbeta/shipbeta/internal/mail"
 	"github.com/shipbeta/shipbeta/internal/store"
 )
 
@@ -30,6 +31,7 @@ type Invite struct {
 	Label     string    `json:"label"`
 	Role      string    `json:"role" enum:"admin,developer,viewer"`
 	URL       string    `json:"url,omitempty" doc:"Shown only once, when the invite is created"`
+	Emailed   bool      `json:"emailed,omitempty" doc:"Shown when the invite is created: whether the link was sent by email"`
 	ExpiresAt time.Time `json:"expiresAt"`
 }
 
@@ -194,11 +196,20 @@ type createInviteInput struct {
 	Body struct {
 		Label string `json:"label" minLength:"1" maxLength:"100" doc:"Who the invite is for, to tell invites apart"`
 		Role  string `json:"role" enum:"admin,developer,viewer"`
+		Email string `json:"email,omitempty" maxLength:"254" doc:"Also send the link to this address"`
 	}
 }
 
 func (a *API) createInvite(ctx context.Context, in *createInviteInput) (*struct{ Body Invite }, error) {
 	c := callerFrom(ctx)
+	if in.Body.Email != "" {
+		if !a.Emails.Enabled() {
+			return nil, errNoEmail
+		}
+		if _, _, err := mail.ParseAddress(in.Body.Email); err != nil {
+			return nil, huma.Error422UnprocessableEntity("Enter a full email address.")
+		}
+	}
 	token, hash := auth.NewSessionToken()
 	var i store.Invite
 	err := a.Store.InTx(ctx, func(_ pgx.Tx, q *store.Queries) error {
@@ -224,6 +235,15 @@ func (a *API) createInvite(ctx context.Context, in *createInviteInput) (*struct{
 	out := toInvite(i)
 	// After "#", so the secret never reaches server logs or other websites.
 	out.URL = a.Config.PublicURL + "/join#" + token
+	if in.Body.Email != "" {
+		org, err := a.Store.GetOrganization(ctx, c.OrgID)
+		if err == nil {
+			err = a.Emails.Invite(ctx, in.Body.Email, org.Name, out.URL)
+		}
+		if out.Emailed = err == nil; err != nil { // the link still works, so show it instead
+			a.Log.Warn("sending invite", "err", err)
+		}
+	}
 	return &struct{ Body Invite }{out}, nil
 }
 

@@ -35,7 +35,7 @@ func (q *Queries) APITokenByHash(ctx context.Context, tokenHash []byte) (ApiToke
 }
 
 const activeLinkBySlug = `-- name: ActiveLinkBySlug :one
-SELECT id, org_id, slug, app_id, build_id, expires_at, revoked_at, created_at, name, password_hash, install_limit, install_count, created_by FROM share_links
+SELECT id, org_id, slug, app_id, build_id, expires_at, revoked_at, created_at, name, password_hash, install_limit, install_count, created_by, group_id, notify FROM share_links
 WHERE slug = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())
 `
 
@@ -57,6 +57,8 @@ func (q *Queries) ActiveLinkBySlug(ctx context.Context, slug string) (ShareLink,
 		&i.InstallLimit,
 		&i.InstallCount,
 		&i.CreatedBy,
+		&i.GroupID,
+		&i.Notify,
 	)
 	return i, err
 }
@@ -75,6 +77,84 @@ type AddBuildDevicesParams struct {
 func (q *Queries) AddBuildDevices(ctx context.Context, arg AddBuildDevicesParams) error {
 	_, err := q.db.Exec(ctx, addBuildDevices, arg.OrgID, arg.BuildID, arg.DeviceIds)
 	return err
+}
+
+const addToGroup = `-- name: AddToGroup :exec
+INSERT INTO group_members (org_id, group_id, tester_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING
+`
+
+type AddToGroupParams struct {
+	OrgID    uuid.UUID
+	GroupID  uuid.UUID
+	TesterID uuid.UUID
+}
+
+func (q *Queries) AddToGroup(ctx context.Context, arg AddToGroupParams) error {
+	_, err := q.db.Exec(ctx, addToGroup, arg.OrgID, arg.GroupID, arg.TesterID)
+	return err
+}
+
+const buildEmailTargets = `-- name: BuildEmailTargets :many
+SELECT DISTINCT ON (m.tester_id) m.tester_id, l.id AS link_id
+FROM share_links l
+JOIN group_members m ON m.group_id = l.group_id
+JOIN testers t ON t.id = m.tester_id
+WHERE l.org_id = $1 AND l.app_id = $2
+    AND NOT EXISTS (SELECT 1 FROM email_optouts o WHERE o.org_id = l.org_id AND o.email = lower(t.email))
+    AND l.notify AND l.revoked_at IS NULL
+    AND (l.expires_at IS NULL OR l.expires_at > now())
+    AND (l.install_limit IS NULL OR l.install_count < l.install_limit)
+    AND CASE WHEN $3::uuid IS NULL THEN l.build_id IS NULL ELSE l.id = $3::uuid END
+ORDER BY m.tester_id, l.id DESC
+`
+
+type BuildEmailTargetsParams struct {
+	OrgID  uuid.UUID
+	AppID  uuid.UUID
+	LinkID *uuid.UUID
+}
+
+type BuildEmailTargetsRow struct {
+	TesterID uuid.UUID
+	LinkID   uuid.UUID
+}
+
+// Everyone to tell about a build, once each. With link_id, only that link's group.
+func (q *Queries) BuildEmailTargets(ctx context.Context, arg BuildEmailTargetsParams) ([]BuildEmailTargetsRow, error) {
+	rows, err := q.db.Query(ctx, buildEmailTargets, arg.OrgID, arg.AppID, arg.LinkID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BuildEmailTargetsRow
+	for rows.Next() {
+		var i BuildEmailTargetsRow
+		if err := rows.Scan(&i.TesterID, &i.LinkID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const buildIncludesDevice = `-- name: BuildIncludesDevice :one
+SELECT EXISTS (SELECT 1 FROM build_devices WHERE org_id = $1 AND build_id = $2 AND device_id = $3)
+`
+
+type BuildIncludesDeviceParams struct {
+	OrgID    uuid.UUID
+	BuildID  uuid.UUID
+	DeviceID string
+}
+
+func (q *Queries) BuildIncludesDevice(ctx context.Context, arg BuildIncludesDeviceParams) (bool, error) {
+	row := q.db.QueryRow(ctx, buildIncludesDevice, arg.OrgID, arg.BuildID, arg.DeviceID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const claimUpload = `-- name: ClaimUpload :one
@@ -276,6 +356,28 @@ func (q *Queries) CreateBuild(ctx context.Context, arg CreateBuildParams) (Build
 	return i, err
 }
 
+const createGroup = `-- name: CreateGroup :one
+INSERT INTO tester_groups (id, org_id, name) VALUES ($1, $2, $3) RETURNING id, org_id, name, created_at
+`
+
+type CreateGroupParams struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+	Name  string
+}
+
+func (q *Queries) CreateGroup(ctx context.Context, arg CreateGroupParams) (TesterGroup, error) {
+	row := q.db.QueryRow(ctx, createGroup, arg.ID, arg.OrgID, arg.Name)
+	var i TesterGroup
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.Name,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const createInvite = `-- name: CreateInvite :one
 INSERT INTO invites (id, org_id, token_hash, label, role, created_by, expires_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, org_id, token_hash, label, role, created_by, created_at, expires_at
@@ -316,8 +418,8 @@ func (q *Queries) CreateInvite(ctx context.Context, arg CreateInviteParams) (Inv
 }
 
 const createLink = `-- name: CreateLink :one
-INSERT INTO share_links (id, org_id, slug, app_id, build_id, created_by, name, password_hash, expires_at, install_limit)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id, org_id, slug, app_id, build_id, expires_at, revoked_at, created_at, name, password_hash, install_limit, install_count, created_by
+INSERT INTO share_links (id, org_id, slug, app_id, build_id, created_by, name, password_hash, expires_at, install_limit, group_id, notify)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id, org_id, slug, app_id, build_id, expires_at, revoked_at, created_at, name, password_hash, install_limit, install_count, created_by, group_id, notify
 `
 
 type CreateLinkParams struct {
@@ -331,6 +433,8 @@ type CreateLinkParams struct {
 	PasswordHash string
 	ExpiresAt    *time.Time
 	InstallLimit *int32
+	GroupID      *uuid.UUID
+	Notify       bool
 }
 
 func (q *Queries) CreateLink(ctx context.Context, arg CreateLinkParams) (ShareLink, error) {
@@ -345,6 +449,8 @@ func (q *Queries) CreateLink(ctx context.Context, arg CreateLinkParams) (ShareLi
 		arg.PasswordHash,
 		arg.ExpiresAt,
 		arg.InstallLimit,
+		arg.GroupID,
+		arg.Notify,
 	)
 	var i ShareLink
 	err := row.Scan(
@@ -361,6 +467,8 @@ func (q *Queries) CreateLink(ctx context.Context, arg CreateLinkParams) (ShareLi
 		&i.InstallLimit,
 		&i.InstallCount,
 		&i.CreatedBy,
+		&i.GroupID,
+		&i.Notify,
 	)
 	return i, err
 }
@@ -584,6 +692,32 @@ func (q *Queries) DeleteBuild(ctx context.Context, arg DeleteBuildParams) (Delet
 	return i, err
 }
 
+const deleteDevice = `-- name: DeleteDevice :execrows
+DELETE FROM devices WHERE org_id = $1 AND id = $2
+`
+
+type DeleteDeviceParams struct {
+	OrgID uuid.UUID
+	ID    uuid.UUID
+}
+
+func (q *Queries) DeleteDevice(ctx context.Context, arg DeleteDeviceParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteDevice, arg.OrgID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteDeviceLink = `-- name: DeleteDeviceLink :exec
+DELETE FROM device_links WHERE org_id = $1
+`
+
+func (q *Queries) DeleteDeviceLink(ctx context.Context, orgID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteDeviceLink, orgID)
+	return err
+}
+
 const deleteExpiredInvites = `-- name: DeleteExpiredInvites :exec
 DELETE FROM invites WHERE expires_at <= now()
 `
@@ -601,6 +735,23 @@ DELETE FROM sessions WHERE expires_at <= now()
 func (q *Queries) DeleteExpiredSessions(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, deleteExpiredSessions)
 	return err
+}
+
+const deleteGroup = `-- name: DeleteGroup :execrows
+DELETE FROM tester_groups WHERE org_id = $1 AND id = $2
+`
+
+type DeleteGroupParams struct {
+	OrgID uuid.UUID
+	ID    uuid.UUID
+}
+
+func (q *Queries) DeleteGroup(ctx context.Context, arg DeleteGroupParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteGroup, arg.OrgID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteInvite = `-- name: DeleteInvite :execrows
@@ -711,6 +862,69 @@ func (q *Queries) DeleteSession(ctx context.Context, tokenHash []byte) error {
 	return err
 }
 
+const deleteUngroupedTesters = `-- name: DeleteUngroupedTesters :exec
+DELETE FROM testers t WHERE t.org_id = $1 AND NOT EXISTS (SELECT 1 FROM group_members m WHERE m.tester_id = t.id)
+`
+
+func (q *Queries) DeleteUngroupedTesters(ctx context.Context, orgID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteUngroupedTesters, orgID)
+	return err
+}
+
+const deviceCoverage = `-- name: DeviceCoverage :many
+SELECT b.id AS build_id, count(*) AS registered, count(bd.device_id) AS included
+FROM builds b
+JOIN devices d ON d.org_id = b.org_id
+LEFT JOIN build_devices bd ON bd.build_id = b.id AND bd.device_id = d.udid
+WHERE b.org_id = $1 AND b.id = ANY($2::uuid[]) AND b.signing IN ('ad_hoc', 'development')
+GROUP BY b.id
+`
+
+type DeviceCoverageParams struct {
+	OrgID    uuid.UUID
+	BuildIds []uuid.UUID
+}
+
+type DeviceCoverageRow struct {
+	BuildID    uuid.UUID
+	Registered int64
+	Included   int64
+}
+
+// How many registered devices each build can be installed on.
+func (q *Queries) DeviceCoverage(ctx context.Context, arg DeviceCoverageParams) ([]DeviceCoverageRow, error) {
+	rows, err := q.db.Query(ctx, deviceCoverage, arg.OrgID, arg.BuildIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DeviceCoverageRow
+	for rows.Next() {
+		var i DeviceCoverageRow
+		if err := rows.Scan(&i.BuildID, &i.Registered, &i.Included); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deviceLinkBySlug = `-- name: DeviceLinkBySlug :one
+SELECT organizations.id, organizations.name, organizations.created_at FROM device_links JOIN organizations ON organizations.id = device_links.org_id
+WHERE device_links.slug = $1
+`
+
+// No org_id: the slug itself is the secret.
+func (q *Queries) DeviceLinkBySlug(ctx context.Context, slug string) (Organization, error) {
+	row := q.db.QueryRow(ctx, deviceLinkBySlug, slug)
+	var i Organization
+	err := row.Scan(&i.ID, &i.Name, &i.CreatedAt)
+	return i, err
+}
+
 const expiredUploads = `-- name: ExpiredUploads :many
 SELECT id, org_id, status, file_name, notes, size_bytes, part_size, storage_key, storage_upload_id, expires_at, created_at, created_by FROM uploads WHERE status IN ('open', 'completing') AND expires_at < now() - interval '1 hour' LIMIT 500
 `
@@ -738,6 +952,46 @@ func (q *Queries) ExpiredUploads(ctx context.Context) ([]Upload, error) {
 			&i.ExpiresAt,
 			&i.CreatedAt,
 			&i.CreatedBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const exportDevices = `-- name: ExportDevices :many
+UPDATE devices SET exported_at = coalesce(exported_at, now())
+WHERE org_id = $1 AND (NOT $2::boolean OR exported_at IS NULL) RETURNING id, org_id, udid, name, product, tester_id, created_at, exported_at
+`
+
+type ExportDevicesParams struct {
+	OrgID   uuid.UUID
+	OnlyNew bool
+}
+
+// Marks devices as exported and returns them.
+func (q *Queries) ExportDevices(ctx context.Context, arg ExportDevicesParams) ([]Device, error) {
+	rows, err := q.db.Query(ctx, exportDevices, arg.OrgID, arg.OnlyNew)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Device
+	for rows.Next() {
+		var i Device
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrgID,
+			&i.Udid,
+			&i.Name,
+			&i.Product,
+			&i.TesterID,
+			&i.CreatedAt,
+			&i.ExportedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -849,8 +1103,65 @@ func (q *Queries) GetBuild(ctx context.Context, arg GetBuildParams) (Build, erro
 	return i, err
 }
 
+const getDevice = `-- name: GetDevice :one
+SELECT id, org_id, udid, name, product, tester_id, created_at, exported_at FROM devices WHERE org_id = $1 AND id = $2
+`
+
+type GetDeviceParams struct {
+	OrgID uuid.UUID
+	ID    uuid.UUID
+}
+
+func (q *Queries) GetDevice(ctx context.Context, arg GetDeviceParams) (Device, error) {
+	row := q.db.QueryRow(ctx, getDevice, arg.OrgID, arg.ID)
+	var i Device
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.Udid,
+		&i.Name,
+		&i.Product,
+		&i.TesterID,
+		&i.CreatedAt,
+		&i.ExportedAt,
+	)
+	return i, err
+}
+
+const getDeviceLink = `-- name: GetDeviceLink :one
+SELECT org_id, slug, created_at FROM device_links WHERE org_id = $1
+`
+
+func (q *Queries) GetDeviceLink(ctx context.Context, orgID uuid.UUID) (DeviceLink, error) {
+	row := q.db.QueryRow(ctx, getDeviceLink, orgID)
+	var i DeviceLink
+	err := row.Scan(&i.OrgID, &i.Slug, &i.CreatedAt)
+	return i, err
+}
+
+const getGroup = `-- name: GetGroup :one
+SELECT id, org_id, name, created_at FROM tester_groups WHERE org_id = $1 AND id = $2
+`
+
+type GetGroupParams struct {
+	OrgID uuid.UUID
+	ID    uuid.UUID
+}
+
+func (q *Queries) GetGroup(ctx context.Context, arg GetGroupParams) (TesterGroup, error) {
+	row := q.db.QueryRow(ctx, getGroup, arg.OrgID, arg.ID)
+	var i TesterGroup
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.Name,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getLink = `-- name: GetLink :one
-SELECT id, org_id, slug, app_id, build_id, expires_at, revoked_at, created_at, name, password_hash, install_limit, install_count, created_by FROM share_links WHERE org_id = $1 AND id = $2
+SELECT id, org_id, slug, app_id, build_id, expires_at, revoked_at, created_at, name, password_hash, install_limit, install_count, created_by, group_id, notify FROM share_links WHERE org_id = $1 AND id = $2
 `
 
 type GetLinkParams struct {
@@ -875,8 +1186,85 @@ func (q *Queries) GetLink(ctx context.Context, arg GetLinkParams) (ShareLink, er
 		&i.InstallLimit,
 		&i.InstallCount,
 		&i.CreatedBy,
+		&i.GroupID,
+		&i.Notify,
 	)
 	return i, err
+}
+
+const getOrganization = `-- name: GetOrganization :one
+SELECT id, name, created_at FROM organizations WHERE id = $1
+`
+
+func (q *Queries) GetOrganization(ctx context.Context, id uuid.UUID) (Organization, error) {
+	row := q.db.QueryRow(ctx, getOrganization, id)
+	var i Organization
+	err := row.Scan(&i.ID, &i.Name, &i.CreatedAt)
+	return i, err
+}
+
+const groupTester = `-- name: GroupTester :one
+SELECT testers.id, testers.org_id, testers.email, testers.name, testers.created_at FROM testers JOIN group_members m ON m.tester_id = testers.id
+WHERE m.org_id = $1 AND m.group_id = $2 AND testers.id = $3
+`
+
+type GroupTesterParams struct {
+	OrgID   uuid.UUID
+	GroupID uuid.UUID
+	ID      uuid.UUID
+}
+
+func (q *Queries) GroupTester(ctx context.Context, arg GroupTesterParams) (Tester, error) {
+	row := q.db.QueryRow(ctx, groupTester, arg.OrgID, arg.GroupID, arg.ID)
+	var i Tester
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.Email,
+		&i.Name,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const groupTesterByEmail = `-- name: GroupTesterByEmail :one
+SELECT testers.id, testers.org_id, testers.email, testers.name, testers.created_at FROM testers JOIN group_members m ON m.tester_id = testers.id
+WHERE m.org_id = $1 AND m.group_id = $2 AND lower(testers.email) = lower($3::text)
+`
+
+type GroupTesterByEmailParams struct {
+	OrgID   uuid.UUID
+	GroupID uuid.UUID
+	Email   string
+}
+
+func (q *Queries) GroupTesterByEmail(ctx context.Context, arg GroupTesterByEmailParams) (Tester, error) {
+	row := q.db.QueryRow(ctx, groupTesterByEmail, arg.OrgID, arg.GroupID, arg.Email)
+	var i Tester
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.Email,
+		&i.Name,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const hasOptedOut = `-- name: HasOptedOut :one
+SELECT EXISTS (SELECT 1 FROM email_optouts WHERE org_id = $1 AND email = lower($2::text))
+`
+
+type HasOptedOutParams struct {
+	OrgID uuid.UUID
+	Email string
+}
+
+func (q *Queries) HasOptedOut(ctx context.Context, arg HasOptedOutParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasOptedOut, arg.OrgID, arg.Email)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const inviteByToken = `-- name: InviteByToken :one
@@ -1138,6 +1526,128 @@ func (q *Queries) ListBuilds(ctx context.Context, arg ListBuildsParams) ([]Build
 	return items, nil
 }
 
+const listDevices = `-- name: ListDevices :many
+SELECT devices.id, devices.org_id, devices.udid, devices.name, devices.product, devices.tester_id, devices.created_at, devices.exported_at, coalesce(testers.email, '')::text AS tester_email
+FROM devices LEFT JOIN testers ON testers.id = devices.tester_id
+WHERE devices.org_id = $1 ORDER BY devices.id DESC
+`
+
+type ListDevicesRow struct {
+	Device      Device
+	TesterEmail string
+}
+
+func (q *Queries) ListDevices(ctx context.Context, orgID uuid.UUID) ([]ListDevicesRow, error) {
+	rows, err := q.db.Query(ctx, listDevices, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListDevicesRow
+	for rows.Next() {
+		var i ListDevicesRow
+		if err := rows.Scan(
+			&i.Device.ID,
+			&i.Device.OrgID,
+			&i.Device.Udid,
+			&i.Device.Name,
+			&i.Device.Product,
+			&i.Device.TesterID,
+			&i.Device.CreatedAt,
+			&i.Device.ExportedAt,
+			&i.TesterEmail,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGroupTesters = `-- name: ListGroupTesters :many
+SELECT m.group_id, testers.id, testers.org_id, testers.email, testers.name, testers.created_at,
+    EXISTS (SELECT 1 FROM email_optouts o WHERE o.org_id = m.org_id AND o.email = lower(testers.email)) AS unsubscribed,
+    coalesce(i.label, '')::text AS last_install, coalesce(i.created_at, 'epoch')::timestamptz AS last_install_at
+FROM group_members m
+JOIN testers ON testers.id = m.tester_id
+LEFT JOIN LATERAL (
+    SELECT b.name || ' ' || b.version AS label, e.created_at
+    FROM install_events e JOIN builds b ON b.id = e.build_id
+    WHERE e.tester_id = m.tester_id ORDER BY e.created_at DESC LIMIT 1
+) i ON true
+WHERE m.org_id = $1 ORDER BY lower(testers.email)
+`
+
+type ListGroupTestersRow struct {
+	GroupID       uuid.UUID
+	Tester        Tester
+	Unsubscribed  bool
+	LastInstall   string
+	LastInstallAt time.Time
+}
+
+func (q *Queries) ListGroupTesters(ctx context.Context, orgID uuid.UUID) ([]ListGroupTestersRow, error) {
+	rows, err := q.db.Query(ctx, listGroupTesters, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListGroupTestersRow
+	for rows.Next() {
+		var i ListGroupTestersRow
+		if err := rows.Scan(
+			&i.GroupID,
+			&i.Tester.ID,
+			&i.Tester.OrgID,
+			&i.Tester.Email,
+			&i.Tester.Name,
+			&i.Tester.CreatedAt,
+			&i.Unsubscribed,
+			&i.LastInstall,
+			&i.LastInstallAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGroups = `-- name: ListGroups :many
+SELECT id, org_id, name, created_at FROM tester_groups WHERE org_id = $1 ORDER BY lower(name)
+`
+
+func (q *Queries) ListGroups(ctx context.Context, orgID uuid.UUID) ([]TesterGroup, error) {
+	rows, err := q.db.Query(ctx, listGroups, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TesterGroup
+	for rows.Next() {
+		var i TesterGroup
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrgID,
+			&i.Name,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listInvites = `-- name: ListInvites :many
 SELECT id, org_id, token_hash, label, role, created_by, created_at, expires_at FROM invites WHERE org_id = $1 AND expires_at > now() ORDER BY id DESC
 `
@@ -1172,7 +1682,7 @@ func (q *Queries) ListInvites(ctx context.Context, orgID uuid.UUID) ([]Invite, e
 }
 
 const listLinks = `-- name: ListLinks :many
-SELECT id, org_id, slug, app_id, build_id, expires_at, revoked_at, created_at, name, password_hash, install_limit, install_count, created_by FROM share_links WHERE org_id = $1 AND app_id = $2 ORDER BY id DESC
+SELECT id, org_id, slug, app_id, build_id, expires_at, revoked_at, created_at, name, password_hash, install_limit, install_count, created_by, group_id, notify FROM share_links WHERE org_id = $1 AND app_id = $2 ORDER BY id DESC
 `
 
 type ListLinksParams struct {
@@ -1203,6 +1713,8 @@ func (q *Queries) ListLinks(ctx context.Context, arg ListLinksParams) ([]ShareLi
 			&i.InstallLimit,
 			&i.InstallCount,
 			&i.CreatedBy,
+			&i.GroupID,
+			&i.Notify,
 		); err != nil {
 			return nil, err
 		}
@@ -1370,15 +1882,44 @@ func (q *Queries) MemberRole(ctx context.Context, arg MemberRoleParams) (string,
 	return role, err
 }
 
+const optIn = `-- name: OptIn :exec
+DELETE FROM email_optouts WHERE org_id = $1 AND email = lower($2::text)
+`
+
+type OptInParams struct {
+	OrgID uuid.UUID
+	Email string
+}
+
+func (q *Queries) OptIn(ctx context.Context, arg OptInParams) error {
+	_, err := q.db.Exec(ctx, optIn, arg.OrgID, arg.Email)
+	return err
+}
+
+const optOut = `-- name: OptOut :exec
+INSERT INTO email_optouts (org_id, email) VALUES ($1, lower($2::text)) ON CONFLICT DO NOTHING
+`
+
+type OptOutParams struct {
+	OrgID uuid.UUID
+	Email string
+}
+
+func (q *Queries) OptOut(ctx context.Context, arg OptOutParams) error {
+	_, err := q.db.Exec(ctx, optOut, arg.OrgID, arg.Email)
+	return err
+}
+
 const recordInstall = `-- name: RecordInstall :execrows
-INSERT INTO install_events (id, org_id, link_id, build_id) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING
+INSERT INTO install_events (id, org_id, link_id, build_id, tester_id) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING
 `
 
 type RecordInstallParams struct {
-	ID      uuid.UUID
-	OrgID   uuid.UUID
-	LinkID  uuid.UUID
-	BuildID uuid.UUID
+	ID       uuid.UUID
+	OrgID    uuid.UUID
+	LinkID   uuid.UUID
+	BuildID  uuid.UUID
+	TesterID *uuid.UUID
 }
 
 func (q *Queries) RecordInstall(ctx context.Context, arg RecordInstallParams) (int64, error) {
@@ -1387,7 +1928,62 @@ func (q *Queries) RecordInstall(ctx context.Context, arg RecordInstallParams) (i
 		arg.OrgID,
 		arg.LinkID,
 		arg.BuildID,
+		arg.TesterID,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const removeFromGroup = `-- name: RemoveFromGroup :execrows
+DELETE FROM group_members WHERE org_id = $1 AND group_id = $2 AND tester_id = $3
+`
+
+type RemoveFromGroupParams struct {
+	OrgID    uuid.UUID
+	GroupID  uuid.UUID
+	TesterID uuid.UUID
+}
+
+func (q *Queries) RemoveFromGroup(ctx context.Context, arg RemoveFromGroupParams) (int64, error) {
+	result, err := q.db.Exec(ctx, removeFromGroup, arg.OrgID, arg.GroupID, arg.TesterID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const renameDevice = `-- name: RenameDevice :execrows
+UPDATE devices SET name = $3 WHERE org_id = $1 AND id = $2
+`
+
+type RenameDeviceParams struct {
+	OrgID uuid.UUID
+	ID    uuid.UUID
+	Name  string
+}
+
+func (q *Queries) RenameDevice(ctx context.Context, arg RenameDeviceParams) (int64, error) {
+	result, err := q.db.Exec(ctx, renameDevice, arg.OrgID, arg.ID, arg.Name)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const renameGroup = `-- name: RenameGroup :execrows
+UPDATE tester_groups SET name = $3 WHERE org_id = $1 AND id = $2
+`
+
+type RenameGroupParams struct {
+	OrgID uuid.UUID
+	ID    uuid.UUID
+	Name  string
+}
+
+func (q *Queries) RenameGroup(ctx context.Context, arg RenameGroupParams) (int64, error) {
+	result, err := q.db.Exec(ctx, renameGroup, arg.OrgID, arg.ID, arg.Name)
 	if err != nil {
 		return 0, err
 	}
@@ -1406,6 +2002,24 @@ type RenameOrganizationParams struct {
 func (q *Queries) RenameOrganization(ctx context.Context, arg RenameOrganizationParams) error {
 	_, err := q.db.Exec(ctx, renameOrganization, arg.ID, arg.Name)
 	return err
+}
+
+const replaceUserPassword = `-- name: ReplaceUserPassword :execrows
+UPDATE users SET password_hash = $2 WHERE id = $1 AND password_hash = $3
+`
+
+type ReplaceUserPasswordParams struct {
+	ID           uuid.UUID
+	PasswordHash string
+	OldHash      string
+}
+
+func (q *Queries) ReplaceUserPassword(ctx context.Context, arg ReplaceUserPasswordParams) (int64, error) {
+	result, err := q.db.Exec(ctx, replaceUserPassword, arg.ID, arg.PasswordHash, arg.OldHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const revokeLink = `-- name: RevokeLink :execrows
@@ -1454,6 +2068,23 @@ func (q *Queries) SessionByToken(ctx context.Context, tokenHash []byte) (Session
 		&i.Organization.CreatedAt,
 		&i.Role,
 	)
+	return i, err
+}
+
+const setDeviceLink = `-- name: SetDeviceLink :one
+INSERT INTO device_links (org_id, slug) VALUES ($1, $2)
+ON CONFLICT (org_id) DO UPDATE SET slug = EXCLUDED.slug, created_at = now() RETURNING org_id, slug, created_at
+`
+
+type SetDeviceLinkParams struct {
+	OrgID uuid.UUID
+	Slug  string
+}
+
+func (q *Queries) SetDeviceLink(ctx context.Context, arg SetDeviceLinkParams) (DeviceLink, error) {
+	row := q.db.QueryRow(ctx, setDeviceLink, arg.OrgID, arg.Slug)
+	var i DeviceLink
+	err := row.Scan(&i.OrgID, &i.Slug, &i.CreatedAt)
 	return i, err
 }
 
@@ -1601,8 +2232,8 @@ func (q *Queries) UpdateBuildNotes(ctx context.Context, arg UpdateBuildNotesPara
 }
 
 const updateLink = `-- name: UpdateLink :one
-UPDATE share_links SET name = $3, password_hash = $4, expires_at = $5, install_limit = $6
-WHERE org_id = $1 AND id = $2 AND revoked_at IS NULL RETURNING id, org_id, slug, app_id, build_id, expires_at, revoked_at, created_at, name, password_hash, install_limit, install_count, created_by
+UPDATE share_links SET name = $3, password_hash = $4, expires_at = $5, install_limit = $6, notify = $7
+WHERE org_id = $1 AND id = $2 AND revoked_at IS NULL RETURNING id, org_id, slug, app_id, build_id, expires_at, revoked_at, created_at, name, password_hash, install_limit, install_count, created_by, group_id, notify
 `
 
 type UpdateLinkParams struct {
@@ -1612,6 +2243,7 @@ type UpdateLinkParams struct {
 	PasswordHash string
 	ExpiresAt    *time.Time
 	InstallLimit *int32
+	Notify       bool
 }
 
 func (q *Queries) UpdateLink(ctx context.Context, arg UpdateLinkParams) (ShareLink, error) {
@@ -1622,6 +2254,7 @@ func (q *Queries) UpdateLink(ctx context.Context, arg UpdateLinkParams) (ShareLi
 		arg.PasswordHash,
 		arg.ExpiresAt,
 		arg.InstallLimit,
+		arg.Notify,
 	)
 	var i ShareLink
 	err := row.Scan(
@@ -1638,6 +2271,8 @@ func (q *Queries) UpdateLink(ctx context.Context, arg UpdateLinkParams) (ShareLi
 		&i.InstallLimit,
 		&i.InstallCount,
 		&i.CreatedBy,
+		&i.GroupID,
+		&i.Notify,
 	)
 	return i, err
 }
@@ -1670,6 +2305,75 @@ func (q *Queries) UpsertApp(ctx context.Context, arg UpsertAppParams) (App, erro
 		&i.OrgID,
 		&i.Platform,
 		&i.BundleID,
+		&i.Name,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const upsertDevice = `-- name: UpsertDevice :one
+INSERT INTO devices (id, org_id, udid, name, product, tester_id) VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (org_id, udid) DO UPDATE SET product = EXCLUDED.product, tester_id = coalesce(EXCLUDED.tester_id, devices.tester_id)
+RETURNING id, org_id, udid, name, product, tester_id, created_at, exported_at
+`
+
+type UpsertDeviceParams struct {
+	ID       uuid.UUID
+	OrgID    uuid.UUID
+	Udid     string
+	Name     string
+	Product  string
+	TesterID *uuid.UUID
+}
+
+func (q *Queries) UpsertDevice(ctx context.Context, arg UpsertDeviceParams) (Device, error) {
+	row := q.db.QueryRow(ctx, upsertDevice,
+		arg.ID,
+		arg.OrgID,
+		arg.Udid,
+		arg.Name,
+		arg.Product,
+		arg.TesterID,
+	)
+	var i Device
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.Udid,
+		&i.Name,
+		&i.Product,
+		&i.TesterID,
+		&i.CreatedAt,
+		&i.ExportedAt,
+	)
+	return i, err
+}
+
+const upsertTester = `-- name: UpsertTester :one
+INSERT INTO testers (id, org_id, email, name) VALUES ($1, $2, $3, $4)
+ON CONFLICT (org_id, lower(email)) DO UPDATE SET name = CASE WHEN EXCLUDED.name = '' THEN testers.name ELSE EXCLUDED.name END
+RETURNING id, org_id, email, name, created_at
+`
+
+type UpsertTesterParams struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+	Email string
+	Name  string
+}
+
+func (q *Queries) UpsertTester(ctx context.Context, arg UpsertTesterParams) (Tester, error) {
+	row := q.db.QueryRow(ctx, upsertTester,
+		arg.ID,
+		arg.OrgID,
+		arg.Email,
+		arg.Name,
+	)
+	var i Tester
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.Email,
 		&i.Name,
 		&i.CreatedAt,
 	)

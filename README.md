@@ -8,9 +8,11 @@ Self-hosted distribution for iOS and Android test builds. Upload an IPA or APK, 
 
 - **Work as a team** with invite links, roles, and separate API tokens for scripts.
 
+- **Tell testers** about new builds by email, and share with a group so only they can open the link.
+- **Collect iPhone device IDs** from a web page, and see who a build works for before anyone tries.
 - **Automate** uploads with a command-line tool and a GitHub Action.
 
-**Status: early development.** Tester groups, email and iPhone device ID collection come next.
+**Status: early development.** The first public release comes after a security review.
 
 ## Run it
 
@@ -54,13 +56,33 @@ API tokens work as a developer or a viewer.
 
 ## If you forget your password
 
-There's no email yet, so reset it on the server:
+Use "Forgot your password?" on the sign-in page. If your server can't send email, reset it there instead:
 
 ```sh
 docker compose exec app /shipbeta reset-password you@example.com
 ```
 
 `SHIPBETA_ADMIN_TOKEN` also works as an API token with admin rights. Keep it for setup and emergencies.
+
+## Testers and email
+
+Tester groups, emailed invites and password resets need an SMTP service. Set the `SHIPBETA_SMTP_` values from `deploy/.env.example`, then check them:
+
+```sh
+docker compose exec app /shipbeta test-email you@example.com
+```
+
+Create a group on the **Testers** page, then choose it under "Who can open it" when you share a build. Testers don't need an account: they sign in with a link sent to their email. Removing someone locks them out right away.
+
+## iPhone device IDs
+
+Ad Hoc and Development builds only run on devices in your Apple developer account.
+
+1. Send testers the registration link from the **Devices** page. They can also register from the install page of any iPhone build.
+2. Export the new devices and upload the file under "Register Multiple Devices" in your Apple account.
+3. Export your app from Xcode again and upload it. Install pages now tell each tester whether the build includes their iPhone.
+
+ShipBeta asks for the device ID and model only, and checks that an Apple device signed the answer.
 
 ## What can be installed
 
@@ -109,7 +131,6 @@ For live reload, run the server on port 8090 and `npm run dev` in `web/`.
 ## Known limits
 
 - Files are parsed inside the server process. A deliberately crafted file could use a lot of memory, so only give upload access to people you trust.
-- There's no email yet, so you send invite links yourself, and a forgotten password is reset on the server.
 
 ## License
 

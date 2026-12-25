@@ -8,9 +8,11 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/shipbeta/shipbeta/internal/auth"
 	"github.com/shipbeta/shipbeta/internal/install"
+	"github.com/shipbeta/shipbeta/internal/parser"
 	"github.com/shipbeta/shipbeta/internal/store"
 )
 
@@ -22,6 +24,8 @@ type Link struct {
 	AppID        uuid.UUID  `json:"appId"`
 	BuildID      *uuid.UUID `json:"buildId,omitempty" doc:"Left out when the link always serves the latest build"`
 	HasPassword  bool       `json:"hasPassword"`
+	GroupID      *uuid.UUID `json:"groupId,omitempty" doc:"Only testers in this group can open the link"`
+	Notify       bool       `json:"notify" doc:"The group gets an email about new builds"`
 	ExpiresAt    *time.Time `json:"expiresAt,omitempty"`
 	InstallLimit *int32     `json:"installLimit,omitempty"`
 	InstallCount int32      `json:"installCount" doc:"Installs started from this link"`
@@ -29,6 +33,16 @@ type Link struct {
 }
 
 type linkOutput struct{ Body Link }
+
+// canAnnounce refuses to email people about a build that phones won't install.
+func canAnnounce(b store.Build) error {
+	if p := parser.InstallProblem(b.Signing, b.ProfileExpiresAt, time.Now()); p != "" {
+		return huma.Error422UnprocessableEntity("Testers couldn't install this build, so there's nothing to email. " + p)
+	}
+	return nil
+}
+
+var errNotifyNeedsGroup = huma.Error422UnprocessableEntity("Only links for a tester group can send emails.")
 
 func (a *API) toLink(l store.ShareLink) Link {
 	status := "active"
@@ -41,7 +55,7 @@ func (a *API) toLink(l store.ShareLink) Link {
 		status = "limit_reached"
 	}
 	return Link{ID: l.ID, URL: a.Install.LinkURL(l.Slug), Name: l.Name, Status: status, AppID: l.AppID, BuildID: l.BuildID,
-		HasPassword: l.PasswordHash != "", ExpiresAt: l.ExpiresAt, InstallLimit: l.InstallLimit,
+		HasPassword: l.PasswordHash != "", GroupID: l.GroupID, Notify: l.Notify, ExpiresAt: l.ExpiresAt, InstallLimit: l.InstallLimit,
 		InstallCount: l.InstallCount, CreatedAt: l.CreatedAt}
 }
 
@@ -72,6 +86,7 @@ type LinkRules struct {
 	Name         string     `json:"name,omitempty" maxLength:"100" doc:"Only you see this"`
 	ExpiresAt    *time.Time `json:"expiresAt,omitempty" doc:"Leave out for a link that doesn't expire"`
 	InstallLimit *int32     `json:"installLimit,omitempty" minimum:"1" maximum:"1000000" doc:"Leave out for no limit"`
+	Notify       bool       `json:"notify,omitempty" doc:"Email the group: now, and for every new build if the link follows the latest one"`
 	Password     *string    `json:"password,omitempty" maxLength:"100" doc:"At least 4 characters, or empty to remove the password. When changing a link, leave it out to keep the current one."`
 }
 
@@ -95,8 +110,9 @@ func (r LinkRules) check(current *store.ShareLink) (string, error) {
 type createLinkInput struct {
 	Body struct {
 		LinkRules
-		BuildID uuid.UUID `json:"buildId" doc:"A build of the app to share"`
-		Latest  bool      `json:"latest,omitempty" doc:"Always serve the app's newest build instead of this one"`
+		BuildID uuid.UUID  `json:"buildId" doc:"A build of the app to share"`
+		Latest  bool       `json:"latest,omitempty" doc:"Always serve the app's newest build instead of this one"`
+		GroupID *uuid.UUID `json:"groupId,omitempty" doc:"Only let testers in this group open the link. They sign in with a link sent to their email."`
 	}
 }
 
@@ -113,12 +129,37 @@ func (a *API) createLink(ctx context.Context, in *createLinkInput) (*linkOutput,
 	if err != nil {
 		return nil, err
 	}
+	if in.Body.GroupID != nil {
+		if !a.Emails.Enabled() {
+			return nil, errNoEmail
+		}
+		if hash != "" {
+			return nil, huma.Error422UnprocessableEntity("A link for a tester group doesn't need a password.")
+		}
+		if _, err := a.Store.GetGroup(ctx, store.GetGroupParams{OrgID: c.OrgID, ID: *in.Body.GroupID}); err != nil {
+			return nil, a.fail("loading group", err)
+		}
+	} else if in.Body.Notify {
+		return nil, errNotifyNeedsGroup
+	}
+	if in.Body.Notify && !in.Body.Latest {
+		if err := canAnnounce(b); err != nil {
+			return nil, err
+		}
+	}
 	p := store.CreateLinkParams{ID: store.NewID(), OrgID: c.OrgID, Slug: install.NewSlug(), AppID: *b.AppID, CreatedBy: c.UserID,
-		Name: strings.TrimSpace(in.Body.Name), PasswordHash: hash, ExpiresAt: in.Body.ExpiresAt, InstallLimit: in.Body.InstallLimit}
+		Name: strings.TrimSpace(in.Body.Name), PasswordHash: hash, ExpiresAt: in.Body.ExpiresAt, InstallLimit: in.Body.InstallLimit,
+		GroupID: in.Body.GroupID, Notify: in.Body.Notify}
 	if !in.Body.Latest {
 		p.BuildID = &b.ID
 	}
-	l, err := a.Store.CreateLink(ctx, p)
+	var l store.ShareLink
+	err = a.Store.InTx(ctx, func(tx pgx.Tx, q *store.Queries) (err error) {
+		if l, err = q.CreateLink(ctx, p); err != nil || !l.Notify {
+			return err
+		}
+		return a.Emails.Announce(ctx, tx, c.OrgID, b.ID, &l.ID)
+	})
 	if err != nil {
 		return nil, a.fail("creating link", err)
 	}
@@ -143,8 +184,37 @@ func (a *API) updateLink(ctx context.Context, in *updateLinkInput) (*linkOutput,
 	if err != nil {
 		return nil, err
 	}
-	l, err := a.Store.UpdateLink(ctx, store.UpdateLinkParams{OrgID: org, ID: in.ID, Name: strings.TrimSpace(in.Body.Name),
-		PasswordHash: hash, ExpiresAt: in.Body.ExpiresAt, InstallLimit: in.Body.InstallLimit})
+	if current.GroupID == nil && in.Body.Notify {
+		return nil, errNotifyNeedsGroup
+	}
+	if current.GroupID != nil && hash != "" {
+		return nil, huma.Error422UnprocessableEntity("A link for a tester group doesn't need a password.")
+	}
+	// Turning email on tells the group right away, like creating the link with it.
+	announce := in.Body.Notify && !current.Notify
+	var b store.Build
+	if announce {
+		if current.BuildID != nil {
+			b, err = a.Store.GetBuild(ctx, store.GetBuildParams{OrgID: org, ID: *current.BuildID})
+			if err == nil {
+				err = canAnnounce(b)
+			}
+		} else if b, err = a.Store.LatestReadyBuild(ctx, store.LatestReadyBuildParams{OrgID: org, AppID: &current.AppID}); store.IsNotFound(err) {
+			announce, err = false, nil // every build was deleted; the next one is announced
+		}
+		if err != nil {
+			return nil, a.fail("loading build", err)
+		}
+	}
+	var l store.ShareLink
+	err = a.Store.InTx(ctx, func(tx pgx.Tx, q *store.Queries) (err error) {
+		l, err = q.UpdateLink(ctx, store.UpdateLinkParams{OrgID: org, ID: in.ID, Name: strings.TrimSpace(in.Body.Name),
+			PasswordHash: hash, ExpiresAt: in.Body.ExpiresAt, InstallLimit: in.Body.InstallLimit, Notify: in.Body.Notify})
+		if err != nil || !announce {
+			return err
+		}
+		return a.Emails.Announce(ctx, tx, org, b.ID, &l.ID)
+	})
 	if err != nil {
 		return nil, a.fail("updating link", err)
 	}

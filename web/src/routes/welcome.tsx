@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
-import type { FormEvent, ReactNode } from "react"
+import { useState, type FormEvent, type ReactNode } from "react"
 import { Logo } from "@/components/flags"
 import { Field, FormError, formValues } from "@/components/form"
 import { Button } from "@/components/ui/button"
@@ -29,7 +29,73 @@ const signedIn = (session: Session) => {
   queryClient.setQueryData(["session"], session)
 }
 
-export function SignIn() {
+function ForgotPassword({ onBack }: { onBack: () => void }) {
+  const request = useMutation({
+    mutationFn: (v: Record<string, string>) => send(client.POST("/api/v1/password-reset", { body: { email: v.email! } })),
+  })
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    request.mutate(formValues(e.currentTarget))
+  }
+  const back = (
+    <Button type="button" variant="link" className="justify-self-start px-0" onClick={onBack}>
+      Back to sign in
+    </Button>
+  )
+  if (request.isSuccess)
+    return (
+      <Welcome title="Check your email" intro="If there's an account with that address, a link to choose a new password is on its way. It works for an hour.">
+        {back}
+      </Welcome>
+    )
+  return (
+    <Welcome title="Forgot your password?" intro="Enter your email and we'll send you a link to choose a new one.">
+      <form onSubmit={submit} className="grid gap-4">
+        <Field label="Email" name="email" type="email" autoComplete="username" required autoFocus />
+        <FormError error={request.error} />
+        <Button type="submit" className="h-10" disabled={request.isPending}>
+          Send link
+        </Button>
+        {back}
+      </form>
+    </Welcome>
+  )
+}
+
+/** Opened from the email. The secret is after "#", so it never reaches the server's logs. */
+export function ResetPassword({ token }: { token: string }) {
+  const navigate = useNavigate()
+  const reset = useMutation({
+    mutationFn: (v: Record<string, string>) => send(client.PUT("/api/v1/password-reset", { body: { token, password: v.password! } })),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["session"] }), // signed out everywhere, so here too
+  })
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    reset.mutate(formValues(e.currentTarget))
+  }
+  if (reset.isSuccess)
+    return (
+      <Welcome title="Password changed" intro="You're signed out everywhere. Sign in with your new password.">
+        <Button className="h-10 justify-self-start" onClick={() => navigate({ to: "/", replace: true })}>
+          Sign in
+        </Button>
+      </Welcome>
+    )
+  return (
+    <Welcome title="Choose a new password" intro="You'll be signed out on every device.">
+      <form onSubmit={submit} className="grid gap-4">
+        <Field label="New password" name="password" type="password" autoComplete="new-password" minLength={10} maxLength={200} required autoFocus hint="At least 10 characters." />
+        <FormError error={reset.error} />
+        <Button type="submit" className="h-10" disabled={reset.isPending}>
+          Change password
+        </Button>
+      </form>
+    </Welcome>
+  )
+}
+
+export function SignIn({ canEmail }: { canEmail: boolean }) {
+  const [forgot, setForgot] = useState(false)
   const signIn = useMutation({
     mutationFn: (v: Record<string, string>) => send(client.POST("/api/v1/session", { body: { email: v.email!, password: v.password! } })),
     onSuccess: signedIn,
@@ -38,6 +104,7 @@ export function SignIn() {
     e.preventDefault()
     signIn.mutate(formValues(e.currentTarget))
   }
+  if (forgot) return <ForgotPassword onBack={() => setForgot(false)} />
   return (
     <Welcome title="Sign in" intro="Upload builds and share them with your testers.">
       <form onSubmit={submit} className="grid gap-4">
@@ -47,6 +114,11 @@ export function SignIn() {
         <Button type="submit" className="h-10" disabled={signIn.isPending}>
           Sign in
         </Button>
+        {canEmail && (
+          <Button type="button" variant="link" className="justify-self-start px-0" onClick={() => setForgot(true)}>
+            Forgot your password?
+          </Button>
+        )}
       </form>
     </Welcome>
   )

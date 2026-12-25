@@ -60,12 +60,42 @@ type BuildDevice struct {
 	DeviceID string
 }
 
+type Device struct {
+	ID         uuid.UUID
+	OrgID      uuid.UUID
+	Udid       string
+	Name       string
+	Product    string
+	TesterID   *uuid.UUID
+	CreatedAt  time.Time
+	ExportedAt *time.Time
+}
+
+type DeviceLink struct {
+	OrgID     uuid.UUID
+	Slug      string
+	CreatedAt time.Time
+}
+
+type EmailOptout struct {
+	OrgID     uuid.UUID
+	Email     string
+	CreatedAt time.Time
+}
+
+type GroupMember struct {
+	OrgID    uuid.UUID
+	GroupID  uuid.UUID
+	TesterID uuid.UUID
+}
+
 type InstallEvent struct {
 	ID        uuid.UUID
 	OrgID     uuid.UUID
 	LinkID    uuid.UUID
 	BuildID   uuid.UUID
 	CreatedAt time.Time
+	TesterID  *uuid.UUID
 }
 
 type Invite struct {
@@ -114,6 +144,23 @@ type ShareLink struct {
 	InstallLimit *int32
 	InstallCount int32
 	CreatedBy    *uuid.UUID
+	GroupID      *uuid.UUID
+	Notify       bool
+}
+
+type Tester struct {
+	ID        uuid.UUID
+	OrgID     uuid.UUID
+	Email     string
+	Name      string
+	CreatedAt time.Time
+}
+
+type TesterGroup struct {
+	ID        uuid.UUID
+	OrgID     uuid.UUID
+	Name      string
+	CreatedAt time.Time
 }
 
 type Upload struct {

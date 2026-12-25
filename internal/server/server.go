@@ -15,11 +15,13 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/shipbeta/shipbeta/internal/access"
 	"github.com/shipbeta/shipbeta/internal/api"
 	"github.com/shipbeta/shipbeta/internal/auth"
 	"github.com/shipbeta/shipbeta/internal/builds"
 	"github.com/shipbeta/shipbeta/internal/config"
 	"github.com/shipbeta/shipbeta/internal/install"
+	"github.com/shipbeta/shipbeta/internal/notify"
 	"github.com/shipbeta/shipbeta/internal/storage"
 	"github.com/shipbeta/shipbeta/internal/store"
 	"github.com/shipbeta/shipbeta/web"
@@ -56,7 +58,9 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (*Server, err
 		st.Close()
 		return nil, err
 	}
-	bs, err := builds.New(st, files, cfg.TempDir, cfg.MaxUploadBytes, log)
+	signers := access.New(cfg.SecretKey)
+	emails := &notify.Service{Store: st, Mail: cfg.Mail, PublicURL: cfg.PublicURL, Access: signers, Log: log}
+	bs, err := builds.New(st, files, cfg.TempDir, cfg.MaxUploadBytes, emails, log)
 	if err == nil {
 		err = bs.Start(context.WithoutCancel(ctx)) // Close stops it, once requests have finished
 	}
@@ -64,9 +68,9 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (*Server, err
 		st.Close()
 		return nil, err
 	}
-	pages := install.New(st, files, cfg.PublicURL, cfg.SecretKey, cfg.ClientIPHeader, log)
+	pages := install.New(st, files, cfg, signers, emails, log)
 	pages.Routes(r)
-	(&api.API{Store: st, Builds: bs, Install: pages, Files: files, Config: cfg, DefaultOrg: org.ID, Log: log}).Routes(r)
+	(&api.API{Store: st, Builds: bs, Install: pages, Files: files, Access: signers, Emails: emails, Config: cfg, DefaultOrg: org.ID, Log: log}).Routes(r)
 	r.NotFound(dashboard(web.Dist(), cfg.UploadOrigin()))
 
 	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {

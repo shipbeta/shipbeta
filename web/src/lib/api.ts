@@ -9,6 +9,9 @@ export type Link = components["schemas"]["Link"]
 export type Member = components["schemas"]["Member"]
 export type Invite = components["schemas"]["Invite"]
 export type Token = components["schemas"]["Token"]
+export type Group = components["schemas"]["Group"]
+export type Tester = components["schemas"]["Tester"]
+export type Device = components["schemas"]["Device"]
 export type LinkRules = components["schemas"]["LinkRules"]
 
 export const client = createClient<paths>({ baseUrl: window.location.origin })
@@ -97,6 +100,21 @@ export const invitesQuery = queryOptions({
 export const tokensQuery = queryOptions({
   queryKey: ["tokens"],
   queryFn: async () => (await send(client.GET("/api/v1/tokens"))) ?? [],
+})
+
+export const groupsQuery = queryOptions({
+  queryKey: ["groups"],
+  queryFn: async () => (await send(client.GET("/api/v1/groups"))) ?? [],
+})
+
+export const devicesQuery = queryOptions({
+  queryKey: ["devices"],
+  queryFn: async () => (await send(client.GET("/api/v1/devices"))) ?? [],
+})
+
+export const deviceLinkQuery = queryOptions({
+  queryKey: ["device-link"],
+  queryFn: async (): Promise<{ url?: string }> => await send(client.GET("/api/v1/device-link")),
 })
 
 export const canEdit = (s?: Session) => s?.role !== undefined && s.role !== "viewer"

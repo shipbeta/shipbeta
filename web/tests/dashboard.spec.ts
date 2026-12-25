@@ -20,6 +20,21 @@ test.describe.configure({ mode: "serial" })
 
 let page: Page
 let link = ""
+
+type Mail = { To: string; Subject: string; Text: string; HTML: string; Unsubscribe: string }
+
+/** Waits for an email to an address and returns it with the link behind its button. */
+async function mailTo(to: string, subject: string): Promise<Mail & { link: string }> {
+  let mail: Mail | undefined
+  await expect
+    .poll(async () => {
+      const all = (await (await fetch("http://localhost:8098/mail")).json()) as Mail[] | null
+      mail = all?.findLast((m) => m.To === to && m.Subject.includes(subject))
+      return mail !== undefined
+    })
+    .toBe(true)
+  return { ...mail!, link: /^http\S+$/m.exec(mail!.Text)![0] }
+}
 const problems: string[] = []
 
 test.beforeAll(async ({ browser }) => {
@@ -148,7 +163,7 @@ test("a bad file explains what is wrong", async () => {
   await expect(page.getByText("Choose an IPA or APK file.")).toBeVisible()
   await input.setInputFiles({ name: "broken.apk", mimeType: "application/octet-stream", buffer: Buffer.from("not an app") })
   await expect(page.getByLabel("Uploads").getByText("This isn't a valid IPA or APK file.")).toBeVisible()
-  await page.getByRole("link", { name: "Apps", exact: true }).click()
+  await page.getByRole("navigation").getByRole("link", { name: "Apps" }).click()
   await expect(page.getByRole("heading", { name: "Not ready" })).toBeVisible()
   await shot(page, "apps")
   await page.getByRole("button", { name: "Remove broken.apk" }).click()
@@ -185,8 +200,7 @@ test("signing out and in again", async () => {
 })
 
 test("a teammate joins with an invite and gets only their role", async ({ browser }) => {
-  await page.getByRole("button", { name: "Ada" }).click()
-  await page.getByRole("menuitem", { name: "Team" }).click()
+  await page.getByRole("link", { name: "Team" }).click()
   await page.getByRole("button", { name: "Invite someone" }).click()
   await page.getByLabel("Who is it for?").fill("Ben")
   await page.getByLabel("Role", { exact: true }).selectOption("viewer")
@@ -211,7 +225,9 @@ test("a teammate joins with an invite and gets only their role", async ({ browse
   await expect(ben.getByRole("button", { name: "Share", exact: false })).toHaveCount(0)
   await ben.getByRole("button", { name: "Ben" }).click()
   await expect(ben.getByRole("menuitem", { name: "API tokens" })).toHaveCount(0)
-  await ben.getByRole("menuitem", { name: "Team" }).click()
+  await ben.keyboard.press("Escape")
+  await expect(ben.getByRole("link", { name: "Testers" })).toHaveCount(0)
+  await ben.getByRole("link", { name: "Team" }).click()
   await expect(ben.getByText("ada@example.com")).toBeVisible()
   await expect(ben.getByRole("button", { name: "Invite someone" })).toHaveCount(0)
 
@@ -275,6 +291,116 @@ test("a script uploads with an API token", async ({ playwright }) => {
   await page.getByRole("link", { name: "Acme Mobile" }).click()
 })
 
+test("a tester group gets an email and opens the app", async ({ browser }) => {
+  await page.getByRole("link", { name: "Testers" }).click()
+  await page.getByRole("button", { name: "Create group" }).click()
+  await page.getByLabel("Group name").fill("QA")
+  await page.getByRole("dialog").getByRole("button", { name: "Create group" }).click()
+  await page.getByRole("button", { name: "Add testers to QA" }).click()
+  await page.getByLabel("Email addresses").fill("nonsense\ncleo@example.com")
+  await page.getByRole("button", { name: "Add 2 testers" }).click()
+  await expect(page.getByRole("alert")).toContainText('"nonsense" isn\'t an email address')
+  await page.getByLabel("Email addresses").fill("Cleo Diaz <cleo@example.com>\ndan@example.com")
+  await shot(page, "add-testers")
+  await page.getByRole("button", { name: "Add 2 testers" }).click()
+  await expect(page.getByText("Cleo Diaz")).toBeVisible()
+
+  await page.getByRole("link", { name: "Apps" }).click()
+  await page.getByRole("link", { name: "Sample App" }).click()
+  await page.getByRole("button", { name: "Share latest" }).click()
+  await page.getByLabel("Who can open it").selectOption({ label: "Only testers in QA (2)" })
+  await expect(page.getByRole("switch", { name: "Ask for a password" })).toHaveCount(0)
+  await expect(page.getByRole("switch", { name: "Email them about every new build" })).toBeChecked()
+  await shot(page, "share-group")
+  await page.getByRole("button", { name: "Create link" }).click()
+  await page.getByRole("button", { name: "Done" }).click()
+  await expect(page.getByText("Only for QA")).toBeVisible()
+
+  const mail = await mailTo("cleo@example.com", "is ready to test")
+  const phone = await (await browser.newContext(devices["Pixel 7"])).newPage()
+  if (process.env.SHOTS) {
+    await phone.setContent(mail.HTML)
+    await phone.screenshot({ path: `${process.env.SHOTS}/email.png` })
+  }
+  await phone.goto(mail.link.split("?")[0]!)
+  await expect(phone.getByRole("heading", { name: "for invited testers" })).toBeVisible()
+  await shot(phone, "phone-invited")
+  await phone.goto(mail.link)
+  await expect(phone.getByRole("heading", { name: "Sample App" })).toBeVisible()
+  expect(phone.url()).not.toContain("?")
+  const download = phone.waitForEvent("download")
+  await phone.getByRole("link", { name: "Download APK" }).click()
+  await download
+  await phone.goto(mail.Unsubscribe)
+  await phone.getByRole("button", { name: "Stop emails" }).click()
+  await expect(phone.getByRole("heading", { name: "won't get more emails" })).toBeVisible()
+  await shot(phone, "phone-unsubscribed")
+  await phone.context().close()
+
+  await page.getByRole("link", { name: "Testers" }).click()
+  await page.reload()
+  await expect(page.getByText(/Installed Sample App .* just now, emails turned off/)).toBeVisible()
+  await shot(page, "testers")
+  await page.getByRole("button", { name: "Remove dan@example.com" }).click()
+  await page.getByRole("button", { name: "Remove", exact: true }).click()
+  await expect(page.getByText("dan@example.com")).toHaveCount(0)
+})
+
+test("devices are collected and exported for Apple", async () => {
+  await fetch("http://localhost:8098/device?udid=00008150-000A1B2C3D4E001E&name=Cleo", { method: "POST" })
+  await page.getByRole("link", { name: "Devices" }).click()
+  await page.getByRole("button", { name: "Create link" }).click()
+  const url = await page.getByLabel("Registration link", { exact: true }).inputValue()
+  await expect(page.getByAltText("QR code")).toHaveJSProperty("complete", true)
+  await shot(page, "devices")
+  const download = page.waitForEvent("download")
+  await page.getByRole("button", { name: "Export 1 new" }).click()
+  const file = await (await download).path()
+  expect(readFileSync(file, "utf8")).toBe("Device ID\tDevice Name\tDevice Platform\n00008150-000A1B2C3D4E001E\tCleo (iPhone 17)\tios\n")
+  await expect(page.getByRole("button", { name: "Export 1 new" })).toHaveCount(0)
+  await page.getByRole("button", { name: "Turn off" }).click()
+  await page.getByRole("alertdialog").getByRole("button", { name: "Turn off" }).click()
+  await expect(page.getByRole("button", { name: "Create link" })).toBeVisible()
+  expect((await page.request.get(url)).status()).toBe(404)
+
+  // A build that leaves the device out says so.
+  const ipa = Buffer.from(await (await fetch("http://localhost:8098/ipa?device=SOMEONE-ELSE")).arrayBuffer())
+  await page.getByRole("link", { name: "Apps" }).click()
+  await page.getByLabel("Choose IPA or APK files").setInputFiles({ name: "harbor.ipa", mimeType: "application/octet-stream", buffer: ipa })
+  await expect(page.getByText("Ready to share")).toBeVisible()
+  await page.getByRole("button", { name: /^Dismiss/ }).click()
+  await page.getByRole("link", { name: "Harbor" }).click()
+  await expect(page.getByText("1 registered device can't install this build")).toBeVisible()
+  await shot(page, "app-ios")
+  await page.getByRole("link", { name: "Apps" }).click()
+})
+
+test("a forgotten password can be replaced", async ({ browser }) => {
+  const other = await (await browser.newContext()).newPage()
+  await other.goto("/")
+  await other.getByRole("button", { name: "Forgot your password?" }).click()
+  await other.getByLabel("Email").fill("ada@example.com")
+  await other.getByRole("button", { name: "Send link" }).click()
+  await expect(other.getByRole("heading", { name: "Check your email" })).toBeVisible()
+  await other.goto((await mailTo("ada@example.com", "new ShipBeta password")).link)
+  await other.getByLabel("New password").fill("a different password")
+  await shot(other, "reset")
+  await other.getByRole("button", { name: "Change password" }).click()
+  await expect(other.getByRole("heading", { name: "Password changed" })).toBeVisible()
+  await other.getByRole("button", { name: "Sign in" }).click()
+  await other.getByLabel("Email").fill("ada@example.com")
+  await other.getByLabel("Password").fill("a different password")
+  await other.getByRole("button", { name: "Sign in" }).click()
+  await expect(other.getByRole("link", { name: "Sample App" })).toBeVisible()
+  await other.context().close()
+
+  await page.reload() // the old session ended
+  await page.getByLabel("Email").fill("ada@example.com")
+  await page.getByLabel("Password").fill("a different password")
+  await page.getByRole("button", { name: "Sign in" }).click()
+  await expect(page.getByRole("link", { name: "Sample App" })).toBeVisible()
+})
+
 test("a large file arrives intact, in several parts", async () => {
   test.setTimeout(150_000) // a real bucket over a home connection takes a while
   const info = test.info()
@@ -299,5 +425,7 @@ test("deleting an app removes it", async () => {
   await page.getByRole("button", { name: "More app actions" }).click()
   await page.getByRole("menuitem", { name: "Delete app" }).click()
   await page.getByRole("button", { name: "Delete app" }).click()
-  await expect(page.getByRole("heading", { name: "Drop an IPA or APK anywhere" })).toBeVisible()
+  await expect(page.getByRole("heading", { name: "Apps" })).toBeVisible()
+  await expect(page.getByRole("link", { name: "Harbor" })).toBeVisible()
+  await expect(page.getByRole("link", { name: "Sample App" })).toHaveCount(0)
 })

@@ -6,8 +6,8 @@ import { Logo } from "@/components/flags"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { UploadProvider } from "@/components/uploads"
-import { client, isAdmin, send, sessionQuery } from "@/lib/api"
-import { Join, Setup, SignIn } from "./welcome"
+import { canEdit, client, isAdmin, send, sessionQuery } from "@/lib/api"
+import { Join, ResetPassword, Setup, SignIn } from "./welcome"
 
 /** Shows the dashboard to signed-in people and the right form to everyone else. */
 export function Layout() {
@@ -25,8 +25,9 @@ export function Layout() {
       </main>
     )
   if (pathname === "/join") return <Join key={hash} token={hash} signedInAs={session.data.user?.email} />
+  if (pathname === "/reset") return <ResetPassword key={hash} token={hash} />
   if (session.data.setupNeeded) return <Setup />
-  if (!session.data.user) return <SignIn />
+  if (!session.data.user) return <SignIn canEmail={session.data.canEmail} />
   const { user, organization } = session.data
 
   const signOut = async () => {
@@ -62,9 +63,6 @@ export function Layout() {
               <DropdownMenuItem asChild>
                 <Link to="/account">Account</Link>
               </DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <Link to="/team">Team</Link>
-              </DropdownMenuItem>
               {isAdmin(session.data) && (
                 <DropdownMenuItem asChild>
                   <Link to="/tokens">API tokens</Link>
@@ -80,6 +78,28 @@ export function Layout() {
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
+        <nav aria-label="Main" className="mx-auto flex max-w-5xl gap-5 overflow-x-auto px-5 text-sm">
+          {[
+            { to: "/", label: "Apps", show: true, exact: false },
+            { to: "/testers", label: "Testers", show: canEdit(session.data), exact: true },
+            { to: "/devices", label: "Devices", show: canEdit(session.data), exact: true },
+            { to: "/team", label: "Team", show: true, exact: true },
+          ]
+            .filter((l) => l.show)
+            .map((l) => {
+              const here = l.exact ? pathname === l.to : pathname === "/" || pathname.startsWith("/apps/")
+              return (
+                <Link
+                  key={l.to}
+                  to={l.to}
+                  aria-current={here ? "page" : undefined}
+                  className="-mb-px border-b-2 border-transparent py-2.5 font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:bg-accent aria-[current=page]:border-flag-red aria-[current=page]:text-foreground"
+                >
+                  {l.label}
+                </Link>
+              )
+            })}
+        </nav>
       </header>
       <main id="main" className="mx-auto max-w-5xl px-5 pt-8 pb-36">
         <Outlet />

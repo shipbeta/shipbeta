@@ -1,6 +1,40 @@
 {
   "components": {
     "schemas": {
+      "AddTestersInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "emails": {
+            "description": "Addresses, or \"Name \u003cuser@example.com\u003e\"",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "emails"
+        ],
+        "type": "object"
+      },
+      "AddTestersOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "added": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "added"
+        ],
+        "type": "object"
+      },
       "App": {
         "additionalProperties": false,
         "properties": {
@@ -56,6 +90,10 @@
           "createdAt": {
             "format": "date-time",
             "type": "string"
+          },
+          "devices": {
+            "$ref": "#/components/schemas/Coverage",
+            "description": "Ad Hoc and Development builds only, when devices are registered"
           },
           "error": {
             "description": "Why processing failed",
@@ -193,9 +231,34 @@
         ],
         "type": "object"
       },
+      "Coverage": {
+        "additionalProperties": false,
+        "properties": {
+          "included": {
+            "description": "How many of them can install this build",
+            "format": "int64",
+            "type": "integer"
+          },
+          "registered": {
+            "description": "Devices registered in your organization",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "registered",
+          "included"
+        ],
+        "type": "object"
+      },
       "CreateInviteInputBody": {
         "additionalProperties": false,
         "properties": {
+          "email": {
+            "description": "Also send the link to this address",
+            "maxLength": 254,
+            "type": "string"
+          },
           "label": {
             "description": "Who the invite is for, to tell invites apart",
             "maxLength": 100,
@@ -229,6 +292,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "groupId": {
+            "description": "Only let testers in this group open the link. They sign in with a link sent to their email.",
+            "type": "string"
+          },
           "installLimit": {
             "description": "Leave out for no limit",
             "format": "int32",
@@ -244,6 +311,10 @@
             "description": "Only you see this",
             "maxLength": 100,
             "type": "string"
+          },
+          "notify": {
+            "description": "Email the group: now, and for every new build if the link follows the latest one",
+            "type": "boolean"
           },
           "password": {
             "description": "At least 4 characters, or empty to remove the password. When changing a link, leave it out to keep the current one.",
@@ -337,6 +408,53 @@
         ],
         "type": "object"
       },
+      "Device": {
+        "additionalProperties": false,
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "exportedAt": {
+            "description": "When it was first exported for Apple. Left out for new devices.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "testerEmail": {
+            "type": "string"
+          },
+          "udid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "udid",
+          "name",
+          "model",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "DeviceLinkOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "description": "Left out when there is no link",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "ErrorDetail": {
         "additionalProperties": false,
         "properties": {
@@ -409,9 +527,81 @@
         },
         "type": "object"
       },
+      "ExportInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "onlyNew": {
+            "description": "Leave out devices that were exported before",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "ExportOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "description": "Save this as a .txt file",
+            "type": "string"
+          },
+          "count": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "content"
+        ],
+        "type": "object"
+      },
+      "Group": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "testers": {
+            "items": {
+              "$ref": "#/components/schemas/Tester"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "testers"
+        ],
+        "type": "object"
+      },
+      "GroupNameBody": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "Invite": {
         "additionalProperties": false,
         "properties": {
+          "emailed": {
+            "description": "Shown when the invite is created: whether the link was sent by email",
+            "type": "boolean"
+          },
           "expiresAt": {
             "format": "date-time",
             "type": "string"
@@ -513,6 +703,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "groupId": {
+            "description": "Only testers in this group can open the link",
+            "type": "string"
+          },
           "hasPassword": {
             "type": "boolean"
           },
@@ -530,6 +724,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "notify": {
+            "description": "The group gets an email about new builds",
+            "type": "boolean"
           },
           "status": {
             "enum": [
@@ -551,6 +749,7 @@
           "status",
           "appId",
           "hasPassword",
+          "notify",
           "installCount",
           "createdAt"
         ],
@@ -575,6 +774,10 @@
             "description": "Only you see this",
             "maxLength": 100,
             "type": "string"
+          },
+          "notify": {
+            "description": "Email the group: now, and for every new build if the link follows the latest one",
+            "type": "boolean"
           },
           "password": {
             "description": "At least 4 characters, or empty to remove the password. When changing a link, leave it out to keep the current one.",
@@ -647,6 +850,20 @@
         ],
         "type": "object"
       },
+      "RenameDeviceInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 50,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "RenameInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -658,6 +875,38 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "RequestResetInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "maxLength": 254,
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "type": "object"
+      },
+      "ResetPasswordInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "password": {
+            "maxLength": 200,
+            "minLength": 10,
+            "type": "string"
+          },
+          "token": {
+            "maxLength": 1000,
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "password"
         ],
         "type": "object"
       },
@@ -698,6 +947,10 @@
       "Session": {
         "additionalProperties": false,
         "properties": {
+          "canEmail": {
+            "description": "True when the server can send email",
+            "type": "boolean"
+          },
           "maxUploadBytes": {
             "format": "int64",
             "type": "integer"
@@ -730,6 +983,7 @@
         "required": [
           "setupNeeded",
           "supportsIos",
+          "canEmail",
           "maxUploadBytes"
         ],
         "type": "object"
@@ -787,6 +1041,38 @@
         "required": [
           "email",
           "password"
+        ],
+        "type": "object"
+      },
+      "Tester": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "lastInstall": {
+            "description": "The app and version they installed last",
+            "type": "string"
+          },
+          "lastInstallAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "unsubscribed": {
+            "description": "They turned off emails about new builds",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "unsubscribed"
         ],
         "type": "object"
       },
@@ -1288,6 +1574,565 @@
           }
         ],
         "summary": "Change a build's notes"
+      }
+    },
+    "/api/v1/device-export": {
+      "post": {
+        "description": "Needs at least the developer role.",
+        "operationId": "export-devices",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Export devices as the file Apple's \"Register Multiple Devices\" page reads"
+      }
+    },
+    "/api/v1/device-link": {
+      "delete": {
+        "description": "Needs at least the developer role.",
+        "operationId": "delete-device-link",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Turn off the registration link"
+      },
+      "get": {
+        "description": "Needs at least the developer role.",
+        "operationId": "get-device-link",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceLinkOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Get the link where people register a device"
+      },
+      "post": {
+        "description": "Needs at least the developer role.",
+        "operationId": "create-device-link",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceLinkOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Create the registration link, replacing the old one"
+      }
+    },
+    "/api/v1/devices": {
+      "get": {
+        "description": "Needs at least the developer role.",
+        "operationId": "list-devices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Device"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "List registered iPhones and iPads, newest first"
+      }
+    },
+    "/api/v1/devices/{id}": {
+      "delete": {
+        "description": "Needs at least the developer role.",
+        "operationId": "delete-device",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Delete a device"
+      },
+      "put": {
+        "description": "Needs at least the developer role.",
+        "operationId": "rename-device",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameDeviceInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Rename a device"
+      }
+    },
+    "/api/v1/groups": {
+      "get": {
+        "description": "Needs at least the developer role.",
+        "operationId": "list-groups",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Group"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "List tester groups with their testers"
+      },
+      "post": {
+        "description": "Needs at least the developer role.",
+        "operationId": "create-group",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupNameBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Group"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Create a tester group"
+      }
+    },
+    "/api/v1/groups/{id}": {
+      "delete": {
+        "description": "Needs at least the developer role.",
+        "operationId": "delete-group",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Delete a tester group and its links"
+      },
+      "put": {
+        "description": "Needs at least the developer role.",
+        "operationId": "rename-group",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupNameBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Rename a tester group"
+      }
+    },
+    "/api/v1/groups/{id}/testers": {
+      "post": {
+        "description": "Needs at least the developer role.",
+        "operationId": "add-testers",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddTestersInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddTestersOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Add testers to a group"
+      }
+    },
+    "/api/v1/groups/{id}/testers/{testerId}": {
+      "delete": {
+        "description": "Needs at least the developer role.",
+        "operationId": "remove-tester",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "testerId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "summary": "Remove a tester from a group"
       }
     },
     "/api/v1/invites": {
@@ -1889,6 +2734,66 @@
           }
         ],
         "summary": "Rename the organization"
+      }
+    },
+    "/api/v1/password-reset": {
+      "post": {
+        "operationId": "request-password-reset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestResetInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Email a link to choose a new password"
+      },
+      "put": {
+        "operationId": "reset-password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetPasswordInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Choose a new password with an emailed link"
       }
     },
     "/api/v1/session": {

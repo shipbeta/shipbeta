@@ -43,6 +43,7 @@ export const linkStatus: Record<Link["status"], string> = {
 export function linkRules(l: Link): string[] {
   const rules: string[] = []
   if (l.hasPassword) rules.push("Password")
+  if (l.notify) rules.push(l.buildId ? "Emailed" : "Emails new builds")
   if (l.expiresAt) rules.push(`${l.status === "expired" ? "Expired" : "Expires"} ${dateFormat.format(new Date(l.expiresAt))}`)
   rules.push(l.installLimit ? `${l.installCount.toLocaleString()} of ${plural(l.installLimit, "install")}` : plural(l.installCount, "install"))
   return rules
@@ -56,3 +57,6 @@ export const roleCan: Record<Invite["role"], string> = {
   developer: "upload builds and create links.",
   viewer: "see apps and builds, and download them.",
 }
+
+/** Splits a pasted list into addresses. A name may contain a comma: "Diaz, Cleo" <cleo@example.com>. */
+export const splitAddresses = (text: string): string[] => (text.match(/(?:"[^"\n]*"|[^,;\n"])+/g) ?? []).map((s) => s.trim()).filter(Boolean)
