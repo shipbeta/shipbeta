@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto/rand"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"testing"
@@ -41,4 +42,11 @@ func (e *env) restart() {
 		e.Fatal(err)
 	}
 	e.app = app
+}
+
+func jsonBody(v any) ([]byte, error) {
+	if v == nil {
+		return nil, nil
+	}
+	return json.Marshal(v)
 }

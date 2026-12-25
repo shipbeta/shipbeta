@@ -41,7 +41,7 @@ type API struct {
 	setupTries *auth.Limiter
 }
 
-// caller is who a request acts for. UserID is nil for the admin token.
+// caller is who a request acts for. UserID is nil for API tokens.
 type caller struct {
 	OrgID  uuid.UUID
 	UserID *uuid.UUID
@@ -72,10 +72,22 @@ func (a *API) isAdminToken(token string) bool {
 func (a *API) identify(ctx context.Context, authorization, cookie string) (c caller, ok bool, err error) {
 	if authorization != "" { // an explicit token wins, and a bad one is never ignored
 		token, found := strings.CutPrefix(authorization, "Bearer ")
-		if !found || !a.isAdminToken(token) {
+		if !found {
 			return c, false, nil
 		}
-		return caller{OrgID: a.DefaultOrg, Role: auth.Admin}, true, nil
+		if a.isAdminToken(token) {
+			return caller{OrgID: a.DefaultOrg, Role: auth.Admin}, true, nil
+		}
+		t, err := a.Store.APITokenByHash(ctx, auth.HashToken(token))
+		if store.IsNotFound(err) {
+			return c, false, nil
+		} else if err != nil {
+			return c, false, err
+		}
+		if err := a.Store.TouchAPIToken(ctx, store.TouchAPITokenParams{OrgID: t.OrgID, ID: t.ID}); err != nil {
+			a.Log.Error("recording token use", "err", err)
+		}
+		return caller{OrgID: t.OrgID, Role: auth.Role(t.Role)}, true, nil
 	}
 	if cookie == "" {
 		return c, false, nil
@@ -152,6 +164,8 @@ func (a *API) Routes(r chi.Router) huma.API {
 	a.appRoutes(h)
 	a.uploadRoutes(h)
 	a.linkRoutes(h)
+	a.teamRoutes(h)
+	a.tokenRoutes(h)
 
 	// These stream, so they are registered without Huma.
 	r.Put("/api/v1/builds", a.withRole(auth.Developer, a.putBuild))
@@ -198,7 +212,9 @@ func (a *API) fail(doing string, err error) error {
 	case store.IsNotFound(err):
 		return huma.Error404NotFound("Not found. It may have been deleted.")
 	}
-	a.Log.Error(doing, "err", err)
+	if !errors.Is(err, context.Canceled) { // the visitor left before the answer was ready
+		a.Log.Error(doing, "err", err)
+	}
 	return huma.Error500InternalServerError("Something went wrong.")
 }
 

@@ -14,7 +14,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { UploadButton } from "@/components/uploads"
-import { appQuery, canDeleteApps, canEdit, client, linksQuery, queryClient, send, sessionQuery, type App, type Build, type Link } from "@/lib/api"
+import { appQuery, canEdit, client, isAdmin, linksQuery, queryClient, send, sessionQuery, type App, type Build, type Link } from "@/lib/api"
 import { ago, buildLabel, fileSize, fullDate, installProblem, linkRules, linkStatus, plural, signingLabel } from "@/lib/format"
 
 const route = getRouteApi("/apps/$appId")
@@ -35,7 +35,8 @@ export function AppPage() {
   })
   const [open, setOpen] = useState<Open>()
   if (app.isPending || builds.isPending) return null
-  if (app.error || builds.error)
+  // If only a refresh failed, keep showing what we have: an open dialog may hold a secret or unsaved text.
+  if (!app.data || !builds.data)
     return (
       <div className="grid justify-items-start gap-4">
         <h1 className="version text-2xl">This app didn't load</h1>
@@ -74,7 +75,7 @@ export function AppPage() {
         <div className="flex gap-2">
           {editable && latest && <Button onClick={() => setOpen({ kind: "share", build: latest })}>Share latest</Button>}
           {editable && <UploadButton variant="outline">Upload</UploadButton>}
-          {canDeleteApps(session) && (
+          {isAdmin(session) && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="outline" size="icon" aria-label="More app actions">

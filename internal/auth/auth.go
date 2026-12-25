@@ -91,6 +91,13 @@ func NewSessionToken() (token string, hash []byte) {
 	return token, HashToken(token)
 }
 
+// NewAPIToken returns a token for scripts and the hash to store. The prefix lets
+// people and secret scanners recognize it.
+func NewAPIToken() (token string, hash []byte) {
+	token = "shipbeta_" + rand.Text() + rand.Text()
+	return token, HashToken(token)
+}
+
 func HashToken(token string) []byte {
 	h := sha256.Sum256([]byte(token))
 	return h[:]

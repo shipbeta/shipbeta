@@ -23,6 +23,15 @@ func main() {
 		case "openapi":
 			os.Stdout.Write(server.OpenAPI())
 			return
+		case "reset-password":
+			if err := resetPassword(os.Args[2:]); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
+		default:
+			fmt.Fprintf(os.Stderr, "Unknown command %q. Run without a command to start the server, or use \"reset-password EMAIL\".\n", os.Args[1])
+			os.Exit(2)
 		}
 	}
 	if err := run(); err != nil {
@@ -65,6 +74,23 @@ func run() error {
 	if err := srv.Shutdown(ctx); err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
+	return nil
+}
+
+// resetPassword is for people who run the server and forgot their password.
+func resetPassword(args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: shipbeta reset-password EMAIL")
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("configuration problem:\n%w", err)
+	}
+	password, err := server.ResetPassword(context.Background(), cfg, args[0])
+	if err != nil {
+		return err
+	}
+	fmt.Printf("New password for %s: %s\nSign in with it, then change it on the Account page.\n", args[0], password)
 	return nil
 }
 

@@ -1,4 +1,4 @@
-import type { Build, Link } from "./api"
+import type { Build, Invite, Link, Member } from "./api"
 
 export function fileSize(bytes: number): string {
   if (bytes < 1_000_000) return `${Math.max(1, Math.round(bytes / 1000))} KB`
@@ -54,4 +54,13 @@ export function linkRules(l: Link): string[] {
   if (l.expiresAt) rules.push(`${l.status === "expired" ? "Expired" : "Expires"} ${dateFormat.format(new Date(l.expiresAt))}`)
   rules.push(l.installLimit ? `${l.installCount.toLocaleString()} of ${plural(l.installLimit, "install")}` : plural(l.installCount, "install"))
   return rules
+}
+
+export const roleName: Record<Member["role"], string> = { owner: "Owner", admin: "Admin", developer: "Developer", viewer: "Viewer" }
+
+/** Completes "You can ...". */
+export const roleCan: Record<Invite["role"], string> = {
+  admin: "do everything a developer can, and manage people, API tokens and apps.",
+  developer: "upload builds and create links.",
+  viewer: "see apps and builds, and download them.",
 }

@@ -1,17 +1,18 @@
 import { useQuery } from "@tanstack/react-query"
-import { Link, Outlet } from "@tanstack/react-router"
+import { Link, Outlet, useLocation } from "@tanstack/react-router"
 import { ChevronDownIcon } from "lucide-react"
 import { toast } from "sonner"
 import { Logo } from "@/components/flags"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { UploadProvider } from "@/components/uploads"
-import { client, send, sessionQuery } from "@/lib/api"
-import { Setup, SignIn } from "./welcome"
+import { client, isAdmin, send, sessionQuery } from "@/lib/api"
+import { Join, Setup, SignIn } from "./welcome"
 
 /** Shows the dashboard to signed-in people and the right form to everyone else. */
 export function Layout() {
   const session = useQuery(sessionQuery)
+  const { pathname, hash } = useLocation()
   if (session.isPending) return null
   if (session.error && !session.data)
     return (
@@ -23,6 +24,7 @@ export function Layout() {
         </Button>
       </main>
     )
+  if (pathname === "/join") return <Join key={hash} token={hash} signedInAs={session.data.user?.email} />
   if (session.data.setupNeeded) return <Setup />
   if (!session.data.user) return <SignIn />
   const { user, organization } = session.data
@@ -60,6 +62,14 @@ export function Layout() {
               <DropdownMenuItem asChild>
                 <Link to="/account">Account</Link>
               </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <Link to="/team">Team</Link>
+              </DropdownMenuItem>
+              {isAdmin(session.data) && (
+                <DropdownMenuItem asChild>
+                  <Link to="/tokens">API tokens</Link>
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem asChild>
                 <a href="/api/docs" target="_blank" rel="noreferrer">
                   API reference

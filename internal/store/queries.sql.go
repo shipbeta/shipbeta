@@ -12,6 +12,28 @@ import (
 	"github.com/google/uuid"
 )
 
+const aPITokenByHash = `-- name: APITokenByHash :one
+SELECT id, org_id, token_hash, name, role, created_by, created_at, expires_at, last_used_at FROM api_tokens WHERE token_hash = $1 AND (expires_at IS NULL OR expires_at > now())
+`
+
+// No org_id: the token itself is the secret.
+func (q *Queries) APITokenByHash(ctx context.Context, tokenHash []byte) (ApiToken, error) {
+	row := q.db.QueryRow(ctx, aPITokenByHash, tokenHash)
+	var i ApiToken
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.TokenHash,
+		&i.Name,
+		&i.Role,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.LastUsedAt,
+	)
+	return i, err
+}
+
 const activeLinkBySlug = `-- name: ActiveLinkBySlug :one
 SELECT id, org_id, slug, app_id, build_id, expires_at, revoked_at, created_at, name, password_hash, install_limit, install_count, created_by FROM share_links
 WHERE slug = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())
@@ -106,6 +128,17 @@ func (q *Queries) CountInstall(ctx context.Context, arg CountInstallParams) (int
 	return result.RowsAffected(), nil
 }
 
+const countOwners = `-- name: CountOwners :one
+SELECT count(*) FROM memberships WHERE org_id = $1 AND role = 'owner'
+`
+
+func (q *Queries) CountOwners(ctx context.Context, orgID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countOwners, orgID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countUsers = `-- name: CountUsers :one
 SELECT count(*) FROM users
 `
@@ -115,6 +148,46 @@ func (q *Queries) CountUsers(ctx context.Context) (int64, error) {
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const createAPIToken = `-- name: CreateAPIToken :one
+INSERT INTO api_tokens (id, org_id, token_hash, name, role, created_by, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, org_id, token_hash, name, role, created_by, created_at, expires_at, last_used_at
+`
+
+type CreateAPITokenParams struct {
+	ID        uuid.UUID
+	OrgID     uuid.UUID
+	TokenHash []byte
+	Name      string
+	Role      string
+	CreatedBy *uuid.UUID
+	ExpiresAt *time.Time
+}
+
+func (q *Queries) CreateAPIToken(ctx context.Context, arg CreateAPITokenParams) (ApiToken, error) {
+	row := q.db.QueryRow(ctx, createAPIToken,
+		arg.ID,
+		arg.OrgID,
+		arg.TokenHash,
+		arg.Name,
+		arg.Role,
+		arg.CreatedBy,
+		arg.ExpiresAt,
+	)
+	var i ApiToken
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.TokenHash,
+		&i.Name,
+		&i.Role,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.LastUsedAt,
+	)
+	return i, err
 }
 
 const createBuild = `-- name: CreateBuild :one
@@ -164,6 +237,45 @@ func (q *Queries) CreateBuild(ctx context.Context, arg CreateBuildParams) (Build
 		&i.Notes,
 		&i.CreatedAt,
 		&i.CreatedBy,
+	)
+	return i, err
+}
+
+const createInvite = `-- name: CreateInvite :one
+INSERT INTO invites (id, org_id, token_hash, label, role, created_by, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, org_id, token_hash, label, role, created_by, created_at, expires_at
+`
+
+type CreateInviteParams struct {
+	ID        uuid.UUID
+	OrgID     uuid.UUID
+	TokenHash []byte
+	Label     string
+	Role      string
+	CreatedBy *uuid.UUID
+	ExpiresAt time.Time
+}
+
+func (q *Queries) CreateInvite(ctx context.Context, arg CreateInviteParams) (Invite, error) {
+	row := q.db.QueryRow(ctx, createInvite,
+		arg.ID,
+		arg.OrgID,
+		arg.TokenHash,
+		arg.Label,
+		arg.Role,
+		arg.CreatedBy,
+		arg.ExpiresAt,
+	)
+	var i Invite
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.TokenHash,
+		&i.Label,
+		&i.Role,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.ExpiresAt,
 	)
 	return i, err
 }
@@ -348,6 +460,23 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 	return i, err
 }
 
+const deleteAPIToken = `-- name: DeleteAPIToken :execrows
+DELETE FROM api_tokens WHERE org_id = $1 AND id = $2
+`
+
+type DeleteAPITokenParams struct {
+	OrgID uuid.UUID
+	ID    uuid.UUID
+}
+
+func (q *Queries) DeleteAPIToken(ctx context.Context, arg DeleteAPITokenParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteAPIToken, arg.OrgID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteApp = `-- name: DeleteApp :execrows
 DELETE FROM apps WHERE org_id = $1 AND id = $2
 `
@@ -420,12 +549,67 @@ func (q *Queries) DeleteBuild(ctx context.Context, arg DeleteBuildParams) (Delet
 	return i, err
 }
 
+const deleteExpiredInvites = `-- name: DeleteExpiredInvites :exec
+DELETE FROM invites WHERE expires_at <= now()
+`
+
+// Maintenance across all organizations.
+func (q *Queries) DeleteExpiredInvites(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, deleteExpiredInvites)
+	return err
+}
+
 const deleteExpiredSessions = `-- name: DeleteExpiredSessions :exec
 DELETE FROM sessions WHERE expires_at <= now()
 `
 
 func (q *Queries) DeleteExpiredSessions(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, deleteExpiredSessions)
+	return err
+}
+
+const deleteInvite = `-- name: DeleteInvite :execrows
+DELETE FROM invites WHERE org_id = $1 AND id = $2
+`
+
+type DeleteInviteParams struct {
+	OrgID uuid.UUID
+	ID    uuid.UUID
+}
+
+func (q *Queries) DeleteInvite(ctx context.Context, arg DeleteInviteParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteInvite, arg.OrgID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteInvitesBy = `-- name: DeleteInvitesBy :exec
+DELETE FROM invites WHERE org_id = $1 AND created_by = $2
+`
+
+type DeleteInvitesByParams struct {
+	OrgID     uuid.UUID
+	CreatedBy *uuid.UUID
+}
+
+func (q *Queries) DeleteInvitesBy(ctx context.Context, arg DeleteInvitesByParams) error {
+	_, err := q.db.Exec(ctx, deleteInvitesBy, arg.OrgID, arg.CreatedBy)
+	return err
+}
+
+const deleteMembership = `-- name: DeleteMembership :exec
+DELETE FROM memberships WHERE org_id = $1 AND user_id = $2
+`
+
+type DeleteMembershipParams struct {
+	OrgID  uuid.UUID
+	UserID uuid.UUID
+}
+
+func (q *Queries) DeleteMembership(ctx context.Context, arg DeleteMembershipParams) error {
+	_, err := q.db.Exec(ctx, deleteMembership, arg.OrgID, arg.UserID)
 	return err
 }
 
@@ -660,6 +844,37 @@ func (q *Queries) GetLink(ctx context.Context, arg GetLinkParams) (ShareLink, er
 	return i, err
 }
 
+const inviteByToken = `-- name: InviteByToken :one
+SELECT invites.id, invites.org_id, invites.token_hash, invites.label, invites.role, invites.created_by, invites.created_at, invites.expires_at, organizations.id, organizations.name, organizations.created_at
+FROM invites JOIN organizations ON organizations.id = invites.org_id
+WHERE invites.token_hash = $1 AND invites.expires_at > now()
+`
+
+type InviteByTokenRow struct {
+	Invite       Invite
+	Organization Organization
+}
+
+// No org_id: the token itself is the secret.
+func (q *Queries) InviteByToken(ctx context.Context, tokenHash []byte) (InviteByTokenRow, error) {
+	row := q.db.QueryRow(ctx, inviteByToken, tokenHash)
+	var i InviteByTokenRow
+	err := row.Scan(
+		&i.Invite.ID,
+		&i.Invite.OrgID,
+		&i.Invite.TokenHash,
+		&i.Invite.Label,
+		&i.Invite.Role,
+		&i.Invite.CreatedBy,
+		&i.Invite.CreatedAt,
+		&i.Invite.ExpiresAt,
+		&i.Organization.ID,
+		&i.Organization.Name,
+		&i.Organization.CreatedAt,
+	)
+	return i, err
+}
+
 const latestBuilds = `-- name: LatestBuilds :many
 SELECT DISTINCT ON (app_id) id, org_id, app_id, status, error, file_name, storage_key, icon_key, size_bytes, sha256, name, version, build_number, min_os, signing, team_name, profile_expires_at, notes, created_at, created_by FROM builds WHERE org_id = $1 AND status = 'ready'
 ORDER BY app_id, id DESC
@@ -742,6 +957,48 @@ func (q *Queries) LatestReadyBuild(ctx context.Context, arg LatestReadyBuildPara
 		&i.CreatedBy,
 	)
 	return i, err
+}
+
+const listAPITokens = `-- name: ListAPITokens :many
+SELECT api_tokens.id, api_tokens.org_id, api_tokens.token_hash, api_tokens.name, api_tokens.role, api_tokens.created_by, api_tokens.created_at, api_tokens.expires_at, api_tokens.last_used_at, coalesce(users.name, '')::text AS creator
+FROM api_tokens LEFT JOIN users ON users.id = api_tokens.created_by
+WHERE api_tokens.org_id = $1 ORDER BY api_tokens.id DESC
+`
+
+type ListAPITokensRow struct {
+	ApiToken ApiToken
+	Creator  string
+}
+
+func (q *Queries) ListAPITokens(ctx context.Context, orgID uuid.UUID) ([]ListAPITokensRow, error) {
+	rows, err := q.db.Query(ctx, listAPITokens, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAPITokensRow
+	for rows.Next() {
+		var i ListAPITokensRow
+		if err := rows.Scan(
+			&i.ApiToken.ID,
+			&i.ApiToken.OrgID,
+			&i.ApiToken.TokenHash,
+			&i.ApiToken.Name,
+			&i.ApiToken.Role,
+			&i.ApiToken.CreatedBy,
+			&i.ApiToken.CreatedAt,
+			&i.ApiToken.ExpiresAt,
+			&i.ApiToken.LastUsedAt,
+			&i.Creator,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listApps = `-- name: ListApps :many
@@ -853,6 +1110,39 @@ func (q *Queries) ListBuilds(ctx context.Context, arg ListBuildsParams) ([]ListB
 	return items, nil
 }
 
+const listInvites = `-- name: ListInvites :many
+SELECT id, org_id, token_hash, label, role, created_by, created_at, expires_at FROM invites WHERE org_id = $1 AND expires_at > now() ORDER BY id DESC
+`
+
+func (q *Queries) ListInvites(ctx context.Context, orgID uuid.UUID) ([]Invite, error) {
+	rows, err := q.db.Query(ctx, listInvites, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Invite
+	for rows.Next() {
+		var i Invite
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrgID,
+			&i.TokenHash,
+			&i.Label,
+			&i.Role,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLinks = `-- name: ListLinks :many
 SELECT id, org_id, slug, app_id, build_id, expires_at, revoked_at, created_at, name, password_hash, install_limit, install_count, created_by FROM share_links WHERE org_id = $1 AND app_id = $2 ORDER BY id DESC
 `
@@ -894,6 +1184,59 @@ func (q *Queries) ListLinks(ctx context.Context, arg ListLinksParams) ([]ShareLi
 		return nil, err
 	}
 	return items, nil
+}
+
+const listMembers = `-- name: ListMembers :many
+SELECT users.id, users.email, users.name, users.password_hash, users.created_at, m.role, m.created_at AS joined_at,
+    (SELECT count(*) FROM api_tokens t WHERE t.org_id = m.org_id AND t.created_by = m.user_id) AS token_count
+FROM memberships m JOIN users ON users.id = m.user_id
+WHERE m.org_id = $1 ORDER BY m.created_at, users.id
+`
+
+type ListMembersRow struct {
+	User       User
+	Role       string
+	JoinedAt   time.Time
+	TokenCount int64
+}
+
+func (q *Queries) ListMembers(ctx context.Context, orgID uuid.UUID) ([]ListMembersRow, error) {
+	rows, err := q.db.Query(ctx, listMembers, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMembersRow
+	for rows.Next() {
+		var i ListMembersRow
+		if err := rows.Scan(
+			&i.User.ID,
+			&i.User.Email,
+			&i.User.Name,
+			&i.User.PasswordHash,
+			&i.User.CreatedAt,
+			&i.Role,
+			&i.JoinedAt,
+			&i.TokenCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockOrganization = `-- name: LockOrganization :exec
+SELECT 1 FROM organizations WHERE id = $1 FOR UPDATE
+`
+
+// Member changes happen one at a time, so two owners can't remove each other at once.
+func (q *Queries) LockOrganization(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockOrganization, id)
+	return err
 }
 
 const lockSetup = `-- name: LockSetup :exec
@@ -983,6 +1326,22 @@ func (q *Queries) MarkBuildReady(ctx context.Context, arg MarkBuildReadyParams) 
 	return i, err
 }
 
+const memberRole = `-- name: MemberRole :one
+SELECT role FROM memberships WHERE org_id = $1 AND user_id = $2
+`
+
+type MemberRoleParams struct {
+	OrgID  uuid.UUID
+	UserID uuid.UUID
+}
+
+func (q *Queries) MemberRole(ctx context.Context, arg MemberRoleParams) (string, error) {
+	row := q.db.QueryRow(ctx, memberRole, arg.OrgID, arg.UserID)
+	var role string
+	err := row.Scan(&role)
+	return role, err
+}
+
 const recordInstall = `-- name: RecordInstall :execrows
 INSERT INTO install_events (id, org_id, link_id, build_id) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING
 `
@@ -1070,6 +1429,21 @@ func (q *Queries) SessionByToken(ctx context.Context, tokenHash []byte) (Session
 	return i, err
 }
 
+const setMemberRole = `-- name: SetMemberRole :exec
+UPDATE memberships SET role = $3 WHERE org_id = $1 AND user_id = $2
+`
+
+type SetMemberRoleParams struct {
+	OrgID  uuid.UUID
+	UserID uuid.UUID
+	Role   string
+}
+
+func (q *Queries) SetMemberRole(ctx context.Context, arg SetMemberRoleParams) error {
+	_, err := q.db.Exec(ctx, setMemberRole, arg.OrgID, arg.UserID, arg.Role)
+	return err
+}
+
 const setUploadStatus = `-- name: SetUploadStatus :exec
 UPDATE uploads SET status = $3 WHERE org_id = $1 AND id = $2
 `
@@ -1096,6 +1470,22 @@ type SetUserPasswordParams struct {
 
 func (q *Queries) SetUserPassword(ctx context.Context, arg SetUserPasswordParams) error {
 	_, err := q.db.Exec(ctx, setUserPassword, arg.ID, arg.PasswordHash)
+	return err
+}
+
+const touchAPIToken = `-- name: TouchAPIToken :exec
+UPDATE api_tokens SET last_used_at = now()
+WHERE org_id = $1 AND id = $2 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')
+`
+
+type TouchAPITokenParams struct {
+	OrgID uuid.UUID
+	ID    uuid.UUID
+}
+
+// At most one write a minute for each token.
+func (q *Queries) TouchAPIToken(ctx context.Context, arg TouchAPITokenParams) error {
+	_, err := q.db.Exec(ctx, touchAPIToken, arg.OrgID, arg.ID)
 	return err
 }
 
@@ -1254,6 +1644,27 @@ func (q *Queries) UpsertApp(ctx context.Context, arg UpsertAppParams) (App, erro
 		&i.BundleID,
 		&i.Name,
 		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const useInvite = `-- name: UseInvite :one
+DELETE FROM invites WHERE token_hash = $1 AND expires_at > now() RETURNING id, org_id, token_hash, label, role, created_by, created_at, expires_at
+`
+
+// No org_id: the token itself is the secret. Only one request can use an invite.
+func (q *Queries) UseInvite(ctx context.Context, tokenHash []byte) (Invite, error) {
+	row := q.db.QueryRow(ctx, useInvite, tokenHash)
+	var i Invite
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.TokenHash,
+		&i.Label,
+		&i.Role,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.ExpiresAt,
 	)
 	return i, err
 }

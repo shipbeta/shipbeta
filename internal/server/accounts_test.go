@@ -54,8 +54,8 @@ func privateEndpoints(t *testing.T) []endpoint {
 			eps = append(eps, endpoint{strings.ToUpper(method), path, auth.Role(role)})
 		}
 	}
-	if public != 4 { // see who is signed in, set up, sign in, sign out
-		t.Fatalf("%d endpoints are public, want 4", public)
+	if public != 6 { // see who is signed in, set up, sign in, sign out, see an invite, join
+		t.Fatalf("%d endpoints are public, want 6", public)
 	}
 	return eps
 }
@@ -248,6 +248,14 @@ func bodyFor(ep endpoint, build uuid.UUID) any {
 		return map[string]any{"name": "taken over"}
 	case "PATCH /api/v1/builds/{id}":
 		return map[string]any{"notes": "taken over"}
+	case "PUT /api/v1/organization":
+		return map[string]any{"name": "Taken over"}
+	case "PUT /api/v1/members/{id}":
+		return map[string]any{"role": "viewer"}
+	case "POST /api/v1/invites":
+		return map[string]any{"label": "x", "role": "viewer"}
+	case "POST /api/v1/tokens":
+		return map[string]any{"name": "x", "role": "viewer"}
 	case "PUT /api/v1/me/password":
 		return map[string]any{"current": "a long password", "new": "a long password"}
 	}
@@ -257,13 +265,19 @@ func bodyFor(ep endpoint, build uuid.UUID) any {
 func TestOrganizationsAreSeparate(t *testing.T) {
 	e := start(t)
 	app, build, link, upload := e.objects()
+	e.member(e.org(), auth.Owner)
+	var invite api.Invite
+	var tok api.Token
+	e.api("POST", "/api/v1/invites", map[string]any{"label": "x", "role": "viewer"}, 201, &invite)
+	e.api("POST", "/api/v1/tokens", map[string]any{"name": "x", "role": "viewer"}, 201, &tok)
+	victim, _ := e.member(e.org(), auth.Developer)
 	intruder, _ := e.member(uuid.Nil, auth.Owner)
 	for _, ep := range privateEndpoints(t) {
 		takesID := strings.Contains(ep.path, "{id}")
 		if !takesID && ep.path != "/api/v1/links" {
 			continue
 		}
-		for _, id := range []uuid.UUID{app, build, link, upload} {
+		for _, id := range []uuid.UUID{app, build, link, upload, invite.ID, tok.ID, victim.id()} {
 			if st, body := intruder.send(ep.method, ep.at(id), bodyFor(ep, build), nil); st != 404 {
 				t.Errorf("%s %s = %d, want 404: %s", ep.method, ep.at(id), st, body)
 			}
@@ -274,7 +288,17 @@ func TestOrganizationsAreSeparate(t *testing.T) {
 			t.Errorf("%s shows another organization's data: %s", path, body)
 		}
 	}
+	var members []api.Member
+	intruder.want(200, "GET", "/api/v1/members", nil, &members)
+	if len(members) != 1 {
+		t.Errorf("sees %d members, want only themselves", len(members))
+	}
 	// Nothing was changed along the way.
+	victim.want(200, "GET", "/api/v1/apps", nil, nil)
+	if res, _ := e.do("GET", "/api/v1/apps", tok.Secret, nil); res.StatusCode != 200 {
+		t.Error("the token was deleted")
+	}
+	victim.want(200, "POST", "/api/v1/join/look", map[string]any{"token": inviteToken(invite)}, nil)
 	e.api("DELETE", "/api/v1/uploads/"+upload.String(), nil, 204, nil)
 	var b api.Build
 	e.api("GET", "/api/v1/builds/"+build.String(), nil, 200, &b)
@@ -294,6 +318,9 @@ func TestRolesLimitEveryEndpoint(t *testing.T) {
 	for _, role := range []auth.Role{auth.Viewer, auth.Developer, auth.Admin} {
 		b, _ := e.member(org.ID, role)
 		for _, ep := range privateEndpoints(t) {
+			if ep.path == "/api/v1/me/membership" {
+				continue // would end the session; tested on its own
+			}
 			st, body := b.send(ep.method, ep.at(uuid.New()), bodyFor(ep, uuid.New()), nil)
 			if refused := st == 403; refused == role.Allows(ep.role) {
 				t.Errorf("%s: %s %s = %d (needs %s): %s", role, ep.method, ep.path, st, ep.role, body)

@@ -138,7 +138,7 @@ func (s *Service) workCleanup(ctx context.Context, _ *river.Job[CleanupArgs]) er
 		}
 		errs = append(errs, err)
 	}
-	errs = append(errs, s.Store.FailStuckBuilds(ctx), s.Store.DeleteOldUploads(ctx), s.Store.DeleteExpiredSessions(ctx),
+	errs = append(errs, s.Store.FailStuckBuilds(ctx), s.Store.DeleteOldUploads(ctx), s.Store.DeleteExpiredSessions(ctx), s.Store.DeleteExpiredInvites(ctx),
 		s.Store.InTx(ctx, func(tx pgx.Tx, q *store.Queries) error {
 			rows, err := q.DeleteOldFailedBuilds(ctx)
 			if err != nil {

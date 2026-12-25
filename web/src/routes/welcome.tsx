@@ -1,9 +1,11 @@
-import { useMutation } from "@tanstack/react-query"
+import { useMutation, useQuery } from "@tanstack/react-query"
+import { useNavigate } from "@tanstack/react-router"
 import type { FormEvent, ReactNode } from "react"
 import { Logo } from "@/components/flags"
 import { Field, FormError, formValues } from "@/components/form"
 import { Button } from "@/components/ui/button"
 import { client, queryClient, send, type Session } from "@/lib/api"
+import { roleCan } from "@/lib/format"
 
 function Welcome({ title, intro, children }: { title: string; intro: string; children: ReactNode }) {
   return (
@@ -83,6 +85,58 @@ export function Setup() {
         <FormError error={setup.error} />
         <Button type="submit" className="h-10" disabled={setup.isPending}>
           Create account
+        </Button>
+      </form>
+    </Welcome>
+  )
+}
+
+/** Opens an invite link. The secret is after "#", so it never reaches the server's logs. */
+export function Join({ token, signedInAs }: { token: string; signedInAs?: string }) {
+  const navigate = useNavigate()
+  const invite = useQuery({
+    queryKey: ["join", token],
+    queryFn: () => send(client.POST("/api/v1/join/look", { body: { token } })),
+    retry: false,
+    staleTime: Infinity,
+  })
+  const join = useMutation({
+    mutationFn: (v: Record<string, string>) => send(client.POST("/api/v1/join", { body: { token, name: v.name!, email: v.email!, password: v.password! } })),
+    onSuccess: async (session) => {
+      await navigate({ to: "/", replace: true })
+      signedIn(session)
+    },
+  })
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    join.mutate(formValues(e.currentTarget))
+  }
+  if (signedInAs)
+    return (
+      <Welcome title="You're already signed in" intro={`You're signed in as ${signedInAs}. To use this invite with another account, sign out first, then open the link again.`}>
+        <Button className="h-10 justify-self-start" onClick={() => navigate({ to: "/" })}>
+          Go to your apps
+        </Button>
+      </Welcome>
+    )
+  if (invite.isPending) return null
+  if (invite.error)
+    return (
+      <Welcome title="This invite doesn't work" intro={invite.error.message}>
+        <Button className="h-10 justify-self-start" variant="outline" onClick={() => navigate({ to: "/" })}>
+          Sign in instead
+        </Button>
+      </Welcome>
+    )
+  return (
+    <Welcome title={`Join ${invite.data.organization}`} intro={`You're invited as ${invite.data.role === "admin" ? "an admin" : `a ${invite.data.role}`}, so you can ${roleCan[invite.data.role]}`}>
+      <form onSubmit={submit} className="grid gap-4">
+        <Field label="Your name" name="name" autoComplete="name" maxLength={100} required autoFocus />
+        <Field label="Email" name="email" type="email" autoComplete="username" required hint="You'll sign in with this." />
+        <Field label="Password" name="password" type="password" autoComplete="new-password" minLength={10} maxLength={200} required hint="At least 10 characters. If you already have an account here, use its password." />
+        <FormError error={join.error} />
+        <Button type="submit" className="h-10" disabled={join.isPending}>
+          Join
         </Button>
       </form>
     </Welcome>

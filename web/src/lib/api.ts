@@ -6,6 +6,9 @@ export type Session = components["schemas"]["Session"]
 export type App = components["schemas"]["App"]
 export type Build = components["schemas"]["Build"]
 export type Link = components["schemas"]["Link"]
+export type Member = components["schemas"]["Member"]
+export type Invite = components["schemas"]["Invite"]
+export type Token = components["schemas"]["Token"]
 export type LinkRules = components["schemas"]["LinkRules"]
 
 export const client = createClient<paths>({ baseUrl: window.location.origin })
@@ -81,5 +84,20 @@ export const unfinishedQuery = queryOptions({
   refetchInterval: (query) => (query.state.data?.some((b) => b.status === "processing") ? 2000 : false),
 })
 
+export const membersQuery = queryOptions({
+  queryKey: ["members"],
+  queryFn: async () => (await send(client.GET("/api/v1/members"))) ?? [],
+})
+
+export const invitesQuery = queryOptions({
+  queryKey: ["invites"],
+  queryFn: async () => (await send(client.GET("/api/v1/invites"))) ?? [],
+})
+
+export const tokensQuery = queryOptions({
+  queryKey: ["tokens"],
+  queryFn: async () => (await send(client.GET("/api/v1/tokens"))) ?? [],
+})
+
 export const canEdit = (s?: Session) => s?.role !== undefined && s.role !== "viewer"
-export const canDeleteApps = (s?: Session) => s?.role === "owner" || s?.role === "admin"
+export const isAdmin = (s?: Session) => s?.role === "owner" || s?.role === "admin"

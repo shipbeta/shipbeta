@@ -10,6 +10,18 @@ import (
 	"github.com/google/uuid"
 )
 
+type ApiToken struct {
+	ID         uuid.UUID
+	OrgID      uuid.UUID
+	TokenHash  []byte
+	Name       string
+	Role       string
+	CreatedBy  *uuid.UUID
+	CreatedAt  time.Time
+	ExpiresAt  *time.Time
+	LastUsedAt *time.Time
+}
+
 type App struct {
 	ID        uuid.UUID
 	OrgID     uuid.UUID
@@ -54,6 +66,17 @@ type InstallEvent struct {
 	LinkID    uuid.UUID
 	BuildID   uuid.UUID
 	CreatedAt time.Time
+}
+
+type Invite struct {
+	ID        uuid.UUID
+	OrgID     uuid.UUID
+	TokenHash []byte
+	Label     string
+	Role      string
+	CreatedBy *uuid.UUID
+	CreatedAt time.Time
+	ExpiresAt time.Time
 }
 
 type Membership struct {

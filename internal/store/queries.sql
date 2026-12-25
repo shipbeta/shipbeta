@@ -175,3 +175,73 @@ INSERT INTO install_events (id, org_id, link_id, build_id) VALUES ($1, $2, $3, $
 -- name: CountInstall :execrows
 UPDATE share_links SET install_count = install_count + 1
 WHERE org_id = $1 AND id = $2 AND (install_limit IS NULL OR install_count < install_limit);
+
+-- name: ListMembers :many
+SELECT sqlc.embed(users), m.role, m.created_at AS joined_at,
+    (SELECT count(*) FROM api_tokens t WHERE t.org_id = m.org_id AND t.created_by = m.user_id) AS token_count
+FROM memberships m JOIN users ON users.id = m.user_id
+WHERE m.org_id = $1 ORDER BY m.created_at, users.id;
+
+-- name: LockOrganization :exec
+-- Member changes happen one at a time, so two owners can't remove each other at once.
+SELECT 1 FROM organizations WHERE id = $1 FOR UPDATE;
+
+-- name: MemberRole :one
+SELECT role FROM memberships WHERE org_id = $1 AND user_id = $2;
+
+-- name: CountOwners :one
+SELECT count(*) FROM memberships WHERE org_id = $1 AND role = 'owner';
+
+-- name: SetMemberRole :exec
+UPDATE memberships SET role = $3 WHERE org_id = $1 AND user_id = $2;
+
+-- name: DeleteMembership :exec
+DELETE FROM memberships WHERE org_id = $1 AND user_id = $2;
+
+-- name: CreateInvite :one
+INSERT INTO invites (id, org_id, token_hash, label, role, created_by, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *;
+
+-- name: ListInvites :many
+SELECT * FROM invites WHERE org_id = $1 AND expires_at > now() ORDER BY id DESC;
+
+-- name: DeleteInvite :execrows
+DELETE FROM invites WHERE org_id = $1 AND id = $2;
+
+-- name: DeleteInvitesBy :exec
+DELETE FROM invites WHERE org_id = $1 AND created_by = $2;
+
+-- name: InviteByToken :one
+-- No org_id: the token itself is the secret.
+SELECT sqlc.embed(invites), sqlc.embed(organizations)
+FROM invites JOIN organizations ON organizations.id = invites.org_id
+WHERE invites.token_hash = $1 AND invites.expires_at > now();
+
+-- name: UseInvite :one
+-- No org_id: the token itself is the secret. Only one request can use an invite.
+DELETE FROM invites WHERE token_hash = $1 AND expires_at > now() RETURNING *;
+
+-- name: DeleteExpiredInvites :exec
+-- Maintenance across all organizations.
+DELETE FROM invites WHERE expires_at <= now();
+
+-- name: CreateAPIToken :one
+INSERT INTO api_tokens (id, org_id, token_hash, name, role, created_by, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *;
+
+-- name: ListAPITokens :many
+SELECT sqlc.embed(api_tokens), coalesce(users.name, '')::text AS creator
+FROM api_tokens LEFT JOIN users ON users.id = api_tokens.created_by
+WHERE api_tokens.org_id = $1 ORDER BY api_tokens.id DESC;
+
+-- name: DeleteAPIToken :execrows
+DELETE FROM api_tokens WHERE org_id = $1 AND id = $2;
+
+-- name: APITokenByHash :one
+-- No org_id: the token itself is the secret.
+SELECT * FROM api_tokens WHERE token_hash = $1 AND (expires_at IS NULL OR expires_at > now());
+
+-- name: TouchAPIToken :exec
+-- At most one write a minute for each token.
+UPDATE api_tokens SET last_used_at = now()
+WHERE org_id = $1 AND id = $2 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute');
