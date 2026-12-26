@@ -1,6 +1,6 @@
 # Back up, restore and upgrade
 
-Run these in the folder with your `compose.yml` and `.env`.
+Run these in the folder with your `compose.yml` and `.env`. If Docker needs `sudo` on your server, run `sudo -s` there first.
 
 ## Back up
 

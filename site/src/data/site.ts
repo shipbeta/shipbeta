@@ -1,4 +1,4 @@
-export const version = "0.1.0"
+export const version = "0.1.1"
 export const repo = "https://github.com/shipbeta/shipbeta"
 
 /** The guides, in reading order. Each is a file in the docs folder. */

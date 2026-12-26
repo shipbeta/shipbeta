@@ -7,7 +7,7 @@ First create a token on your server's **API tokens** page. Choose "Upload builds
 - [GitLab CI](#gitlab-ci)
 - [Anywhere else](#anywhere-else)
 
-> The examples use version `v0.1.0`. Replace it with the [latest release](https://github.com/shipbeta/shipbeta/releases).
+> The examples use version `v0.1.1`. Replace it with the [latest release](https://github.com/shipbeta/shipbeta/releases).
 
 ## GitHub Actions
 
@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: ./gradlew assembleRelease
-      - uses: shipbeta/shipbeta/action@v0.1.0
+      - uses: shipbeta/shipbeta/action@v0.1.1
         with:
           file: app/build/outputs/apk/release/*.apk
           url: https://builds.example.com
@@ -74,7 +74,7 @@ share:
   image: alpine:3
   needs: [build] # the job that saves app-release.apk as an artifact
   script:
-    - wget -qO- https://github.com/shipbeta/shipbeta/releases/download/v0.1.0/shipbeta_linux_amd64.tar.gz | tar xz
+    - wget -qO- https://github.com/shipbeta/shipbeta/releases/download/v0.1.1/shipbeta_linux_amd64.tar.gz | tar xz
     - LINK=$(./shipbeta upload app-release.apk --notes "$CI_COMMIT_TITLE")
     - echo "SHIPBETA_LINK=$LINK" > link.env
   artifacts:

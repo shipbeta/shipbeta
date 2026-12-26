@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1 (2026-12-26)
+
+- When the setup script needs `sudo`, the `shipbeta` folder now belongs to you, so you can open it for the next steps
+
 ## 0.1.0 (2026-12-26)
 
 The first release.

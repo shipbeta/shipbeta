@@ -119,9 +119,10 @@ jobs:
         run: |
           (cd deploy && docker compose down -v)
           docker tag shipbeta:local "ghcr.io/shipbeta/shipbeta:$(sed -n 's/^version=//p' deploy/setup.sh)"
-          SHIPBETA_FILES="file://$PWD/deploy" SHIPBETA_TRIES=0 sh deploy/setup.sh https://Builds.example.com/ > setup.log
+          # With sudo, as on most servers. The folder has to belong to the person who ran it.
+          sudo SHIPBETA_FILES="file://$PWD/deploy" SHIPBETA_TRIES=0 sh deploy/setup.sh https://Builds.example.com/ > setup.log
           grep -q "^Setup code: [0-9a-f]\{64\}$" setup.log
-          cd shipbeta && test "$(stat -c %a .env)" = 600
+          cd shipbeta && test "$(stat -c %a .env)" = 600 && test -O . && test -O .env
           docker compose exec -T caddy wget -qO- http://app:8090/healthz
           before=$(sha256sum .env)
           if (cd .. && sh deploy/setup.sh other.example.com); then echo "It replaced an existing setup"; exit 1; fi

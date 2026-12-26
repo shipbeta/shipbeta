@@ -7,11 +7,12 @@
 # It installs nothing else, and never changes an existing ./shipbeta.
 set -eu
 
-version=0.1.0
+version=0.1.1
 files=${SHIPBETA_FILES:-https://raw.githubusercontent.com/shipbeta/shipbeta/v$version/deploy}
 
 ok() { printf '  \342\234\223 %s\n' "$1"; }
 stop() { printf '\n%s\n' "$1" >&2; exit 1; }
+sudo=${SUDO_UID:+sudo } # for the commands in messages
 
 # People paste addresses, so accept "https://Builds.Example.com/" too.
 domain=$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]' | sed -e 's|^https*://||' -e 's|/*$||')
@@ -23,7 +24,7 @@ case $domain in
 esac
 
 [ ! -e shipbeta ] || stop "There's already a \"shipbeta\" here, so nothing was changed.
-To start it again:  cd shipbeta && docker compose up -d --wait
+To start it again:  cd shipbeta && ${sudo}docker compose up -d --wait
 To upgrade it:      https://github.com/shipbeta/shipbeta/blob/main/docs/backup.md#upgrade"
 
 command -v curl >/dev/null || stop "Install curl first."
@@ -54,12 +55,14 @@ for name in SHIPBETA_SECRET_KEY SHIPBETA_ADMIN_TOKEN POSTGRES_PASSWORD COMPOSE_F
   grep -q "^$name=." "$work/.env" || stop "The settings file from $files is missing $name."
 done
 (cd "$work" && docker compose config -q) || stop "Your Docker Compose may be too old. ShipBeta needs version 2.24.4 or newer."
+# With sudo, the folder still belongs to the person who ran it.
+[ -z "${SUDO_UID:-}" ] || chown -R "$SUDO_UID:${SUDO_GID:-$SUDO_UID}" "$work"
 mv "$work" shipbeta
 cd shipbeta
 ok "Files and fresh keys are in $(pwd)"
 
-docker compose up -d --wait || stop "It didn't start. To see why:  cd shipbeta && docker compose logs
-Ports 80 and 443 have to be free. When it's fixed:  docker compose up -d --wait"
+docker compose up -d --wait || stop "It didn't start. To see why:  cd shipbeta && ${sudo}docker compose logs
+Ports 80 and 443 have to be free. When it's fixed:  ${sudo}docker compose up -d --wait"
 ok "ShipBeta is running"
 
 # The certificate takes a moment, and needs the domain to point here.

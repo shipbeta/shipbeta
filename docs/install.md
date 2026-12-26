@@ -11,9 +11,11 @@ Add a DNS record for the address you want, such as `builds.example.com`, and ope
 On the server, with your own domain:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/shipbeta/shipbeta/v0.1.0/deploy/setup.sh
+curl -fsSLO https://raw.githubusercontent.com/shipbeta/shipbeta/v0.1.1/deploy/setup.sh
 sh setup.sh builds.example.com
 ```
+
+If it says that you may not use Docker, run it with `sudo sh setup.sh` and your domain.
 
 It makes a `shipbeta` folder with the settings and fresh keys, starts everything, and gets an HTTPS certificate that renews itself. It installs nothing else, and you can [read it first](https://github.com/shipbeta/shipbeta/blob/main/deploy/setup.sh).
 
@@ -25,7 +27,7 @@ Open your address and enter the setup code from the end of the script. You can f
 grep SHIPBETA_ADMIN_TOKEN .env
 ```
 
-Run the commands in the rest of this guide in that folder too.
+Run the commands in the rest of this guide in that folder too. If the setup needed `sudo`, run `sudo -s` there first.
 
 ## Email
 
@@ -67,7 +69,7 @@ This does the same as the script:
 
 ```sh
 mkdir shipbeta && cd shipbeta
-base=https://raw.githubusercontent.com/shipbeta/shipbeta/v0.1.0/deploy
+base=https://raw.githubusercontent.com/shipbeta/shipbeta/v0.1.1/deploy
 curl -fsSO $base/compose.yml -O $base/compose.caddy.yml
 curl -fsS -o .env $base/.env.example && chmod 600 .env
 for k in SHIPBETA_SECRET_KEY SHIPBETA_ADMIN_TOKEN POSTGRES_PASSWORD; do
