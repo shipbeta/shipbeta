@@ -78,6 +78,7 @@ Share with anyone, behind a password, or only with a group of testers. iPhones h
 
 - Two builds are processed at a time, so many large ones at once have to wait for each other.
 - Files stay in the storage you started with. Moving them between local disk and a bucket isn't automatic.
+- Not tried for real yet: sending email through an SMTP service, and signed profiles on an iPhone. Automated tests cover both. Please [tell us](https://github.com/shipbeta/shipbeta/issues) how they work for you.
 
 ## Contribute
 
