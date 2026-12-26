@@ -10,7 +10,7 @@ Self-hosted distribution for iOS and Android test builds. Upload an IPA or APK, 
 - **Collect iPhone device IDs** from a web page, and see who a build works for before anyone tries.
 - **Automate** uploads with a command-line tool and a GitHub Action.
 
-**Status: early development.** The first public release comes after a security review.
+**Status: new.** Version 0.1 is the first release. Back up your server before you upgrade, and please [report what breaks](https://github.com/shipbeta/shipbeta/issues).
 
 ## Run it
 

@@ -2,7 +2,5 @@
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Referrer-Policy: strict-origin-when-cross-origin
-  # Remove this line when version 0.1.0 is out, so search engines list the site.
-  X-Robots-Tag: noindex
 /_astro/*
   Cache-Control: public, max-age=31536000, immutable
