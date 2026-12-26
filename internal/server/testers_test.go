@@ -105,12 +105,13 @@ func (b browser) open(link string) (string, string) {
 func TestGroupLinkIsOnlyForItsTesters(t *testing.T) {
 	e := start(t)
 	build := e.upload(testfiles.Read(t, "apk/classic-1.apk"))
-	qa := e.group("QA", "Ben B <ben@example.com>", "cleo@example.com")
+	// A long name: "QA" also turns up by chance in the page's random nonce.
+	qa := e.group("Quality team", "Ben B <ben@example.com>", "cleo@example.com")
 	other := e.group("Others", "dan@example.com")
 	l := e.link(map[string]any{"buildId": build.ID, "groupId": qa.ID})
 
 	b := e.browser()
-	if _, p := b.page(l.URL); !strings.Contains(p, "for invited testers") || strings.Contains(p, "Sample App") || strings.Contains(p, "QA") {
+	if _, p := b.page(l.URL); !strings.Contains(p, "for invited testers") || strings.Contains(p, "Sample App") || strings.Contains(p, "Quality team") {
 		t.Fatalf("the page gives something away:\n%s", p)
 	}
 	ask := func(b browser, email string) string {
