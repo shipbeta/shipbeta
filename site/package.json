@@ -11,8 +11,8 @@
     "deploy": "astro build && npx --yes wrangler@4 deploy"
   },
   "dependencies": {
-    "@fontsource-variable/archivo": "^6.0.0",
-    "astro": "^7.5.3",
+    "@fontsource-variable/archivo": "^6.0.1",
+    "astro": "^7.5.4",
     "qrcode-generator": "^2.0.4"
   },
   "overrides": {
